@@ -359,14 +359,92 @@ class MaestriTerminais:
         return agentes
 
     def abrir_portal(self, url, titulo="Painel de Agentes"):
-        """Abre ou foca o Portal no canvas do Maestri."""
+        """Abre ou recarrega o Portal existente no canvas do Maestri sem duplicar janelas."""
+        env = self._env_para_alvo()
         try:
+            # 1. Verifica portais já existentes no workspace (maestri list + workspace.json)
+            existente = None
+            p_list = subprocess.run(
+                [self.cli, "list"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=ESPERA_PADRAO,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                env=env,
+                creationflags=FLAGS_SEM_JANELA,
+            )
+            if p_list.returncode == 0 and p_list.stdout:
+                em_portais = False
+                for linha in p_list.stdout.splitlines():
+                    s = linha.strip()
+                    sl = s.lower()
+                    if not s.startswith("-"):
+                        if "portal" in sl:
+                            em_portais = True
+                        elif s.endswith(":"):
+                            em_portais = False
+                        continue
+                    if not em_portais:
+                        continue
+                    m = re.search(r'name:\s*"([^"]+)"(?:\s*-\s*url:\s*(\S+))?', s)
+                    if m:
+                        p_nome = m.group(1).strip()
+                        p_url = (m.group(2) or "").strip()
+                        if p_nome.lower() == titulo.lower() or ":3333" in p_url or "painel" in p_nome.lower():
+                            existente = (p_nome, p_url)
+                            break
+
+            if not existente:
+                maestri_dir = Path(os.environ.get("MAESTRI_DATA_DIR") or (Path.home() / ".maestri"))
+                for wf in sorted((maestri_dir / "workspaces").glob("*/workspace.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:3]:
+                    try:
+                        payload = (json.loads(wf.read_text(encoding="utf-8", errors="ignore")).get("payload") or {})
+                        for node in payload.get("nodes") or []:
+                            p_obj = ((node.get("content") or {}).get("portal") or {}).get("_0")
+                            if p_obj and not p_obj.get("isUnloaded"):
+                                p_nome = str(p_obj.get("name") or "").strip()
+                                p_url = str(p_obj.get("currentURL") or ((p_obj.get("source") or {}).get("url") or {}).get("_0") or "").strip()
+                                if p_nome and (p_nome.lower() == titulo.lower() or ":3333" in p_url or "painel" in p_nome.lower()):
+                                    existente = (p_nome, p_url)
+                                    break
+                        if existente:
+                            break
+                    except Exception:
+                        pass
+
+            if existente:
+                p_nome, p_url = existente
+                if p_url and p_url.rstrip("/") != url.rstrip("/"):
+                    subprocess.run(
+                        [self.cli, "portal", "edit", p_nome, "--url", url],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=ESPERA_PADRAO,
+                        env=env,
+                        creationflags=FLAGS_SEM_JANELA,
+                    )
+                subprocess.run(
+                    [self.cli, "portal", "reload", p_nome],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=ESPERA_PADRAO,
+                    env=env,
+                    creationflags=FLAGS_SEM_JANELA,
+                )
+                return True
+
             subprocess.run(
                 [self.cli, "portal", "create", url, titulo],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=ESPERA_PADRAO,
+                env=env,
                 creationflags=FLAGS_SEM_JANELA,
             )
             return True
