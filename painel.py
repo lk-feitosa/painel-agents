@@ -2359,6 +2359,8 @@ def ciclo_coleta(terminais, pasta_saida):
         nome = a["nome"]
         ferramenta = a.get("ferramenta", "auto")
         texto, erro = terminais.tela(nome)
+        if texto:
+            ESTADO_GLOBAL.setdefault("ultimas_telas", {})[nome] = texto
 
         if erro:
             reg = leitor.sem_leitura(ferramenta, erro)
@@ -2526,7 +2528,8 @@ class HandlerEstatico(http.server.SimpleHTTPRequestHandler):
                 dados_painel = {}
             board = obter_ou_criar_board(proj)
             logs = carregar_logs(proj)
-            dados_fluxo = fluxo.construir_fluxo(proj, dados_painel=dados_painel, board=board, logs=logs)
+            telas = ESTADO_GLOBAL.get("ultimas_telas") or {}
+            dados_fluxo = fluxo.construir_fluxo(proj, dados_painel=dados_painel, board=board, logs=logs, telas=telas)
             corpo = json.dumps(dados_fluxo, ensure_ascii=False, indent=2).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")

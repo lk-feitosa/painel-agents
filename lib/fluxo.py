@@ -169,12 +169,232 @@ def registrar_evento_fluxo(projeto_dir: Path, payload: dict):
     return evento
 
 
-def construir_fluxo(projeto_dir: Path, dados_painel: dict = None, board: dict = None, logs: list = None):
+RE_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+RE_THOUGHT = re.compile(r"^[○●•]\s*Thought(?:\s+for\s+([0-9.]+[smh]))?\s*(?:\((.+?)\))?", re.IGNORECASE)
+RE_TOOL_AGY = re.compile(r"^[●○⏺]\s*(Ran|Edited|Explored|Scheduled|Read|Wrote|Created|Updated|Checked)\b(.*)$", re.IGNORECASE)
+RE_EXITED_ERR = re.compile(r"^[•●○]\s*Exited\s*\(status\s+([1-9]\d*)\)\s*(.*)$", re.IGNORECASE)
+RE_WORKING = re.compile(r"^[•●○⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]\s*(Working|Thinking|Running command\.\.\.)\s*(.*)$", re.IGNORECASE)
+RE_TASK_ID = re.compile(r"\b([A-Z]{2,5}-\d{1,4})\b")
+RE_MAESTRI_ASK = re.compile(r'maestri\s+(?:ask|recruit|check)\s+"?([A-Za-z0-9_\- &]+?)"?(?:\s|$)', re.IGNORECASE)
+RE_RUIDO_TELA = re.compile(
+    r"(?:^[─━═]{8,}|^>\s*$|^›\s*Ask\s|^←\s*for\s+agents|^└\s*Tip:|5h\s+[▰▱█░]|monthly limit.*resets|Update available:|See full release notes|https://github\.com/openai/codex|ctrl\+[ot]\s+to\s+expand|^❯\s*$)",
+    re.IGNORECASE,
+)
+
+
+def _limpar_linha_tela(linha: str) -> str:
+    txt = RE_ANSI.sub("", linha or "").strip()
+    txt = re.sub(r"\s+", " ", txt)
+    return txt
+
+
+def _extrair_passos_terminal(nome_agente: str, texto_tela: str, ag_info: dict = None):
+    """Extrai pensamentos, comandos, delegações, bloqueios e entregas diretamente da tela viva do terminal."""
+    if not texto_tela:
+        return []
+
+    try:
+        import leitor as _leitor
+        mascarar = _leitor.mascarar
+    except Exception:
+        mascarar = lambda s: s
+
+    ag_info = ag_info or {}
+    ag_chave = _normalizar_nome_agente(nome_agente)
+    estado_vivo = ag_info.get("estado") or "ocioso"
+
+    linhas_brutas = [_limpar_linha_tela(l) for l in texto_tela.splitlines()]
+    linhas = [l for l in linhas_brutas if l and not RE_RUIDO_TELA.search(l)]
+    if not linhas:
+        return []
+
+    passos = []
+    vistos = set()
+
+    def empurrar(tipo, titulo, resumo, status="completed", edge_type="output", prioridade="", alvo_delegado=""):
+        resumo_limpo = mascarar(resumo).strip()
+        titulo_limpo = mascarar(titulo).strip()
+        chave_dedup = (tipo, titulo_limpo[:48].lower(), resumo_limpo[:48].lower())
+        if chave_dedup in vistos:
+            return
+        vistos.add(chave_dedup)
+        passos.append({
+            "type": tipo,
+            "title": titulo_limpo[:95],
+            "summary": resumo_limpo[:210],
+            "details": resumo_limpo,
+            "status": status,
+            "edge_type": edge_type,
+            "priority": prioridade,
+            "alvo_delegado": alvo_delegado,
+        })
+
+    # Percorre a janela mais recente da tela (últimas 60 linhas úteis)
+    janela = linhas[-60:]
+    for idx, linha in enumerate(janela):
+        # Junta continuação imediata se a próxima linha for continuação de parágrafo
+        bloco = linha
+        if idx + 1 < len(janela):
+            prox = janela[idx + 1]
+            if not re.match(r"^[○●•⏺⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷⚠└├│\d]", prox) and len(bloco) < 180:
+                bloco = bloco + " " + prox
+
+        # 1. Pensamento explícito (Antigravity / Claude)
+        m_th = RE_THOUGHT.match(linha)
+        if m_th:
+            dur = m_th.group(1) or ""
+            conteudo = (m_th.group(2) or linha).strip().rstrip("….")
+            empurrar(
+                "tip",
+                f"Pensamento{f' ({dur})' if dur else ''}",
+                conteudo,
+                status="completed",
+                edge_type="tip",
+            )
+            continue
+
+        # 2. Erro de execução / bloqueio
+        m_err = RE_EXITED_ERR.match(linha)
+        if m_err:
+            code = m_err.group(1)
+            cmd = (m_err.group(2) or "comando").strip()
+            det = bloco
+            for j in range(idx + 1, min(idx + 5, len(janela))):
+                if any(k in janela[j].lower() for k in ("error", "failed", "caused by", "could not", "bloquead")):
+                    det += "\n" + janela[j]
+            empurrar(
+                "gate",
+                f"Falha (exit {code}) · {cmd[:48]}",
+                det,
+                status="blocked",
+                edge_type="gate",
+                prioridade="P9",
+            )
+            continue
+
+        # 3. Ações de ferramenta (Ran, Edited, Scheduled, Explored)
+        m_tool = RE_TOOL_AGY.match(linha)
+        if m_tool:
+            verbo = m_tool.group(1)
+            resto = (m_tool.group(2) or "").strip()
+            m_ask = RE_MAESTRI_ASK.search(resto)
+            if m_ask and "ask" in resto.lower():
+                alvo = m_ask.group(1).strip()
+                empurrar(
+                    "intent",
+                    f"Delegação → {alvo}",
+                    resto,
+                    status="in_progress" if estado_vivo == "trabalhando" else "completed",
+                    edge_type="intent_chain",
+                    prioridade="P7",
+                    alvo_delegado=_normalizar_nome_agente(alvo),
+                )
+            elif "scheduled" in verbo.lower():
+                empurrar(
+                    "tip",
+                    "Monitoramento agendado",
+                    resto,
+                    status="in_progress",
+                    edge_type="tip",
+                )
+            else:
+                empurrar(
+                    "fact",
+                    f"{verbo} {resto[:52]}".strip(),
+                    bloco,
+                    status="completed",
+                    edge_type="output",
+                )
+            continue
+
+        # 4. Atividade em execução no momento
+        m_work = RE_WORKING.match(linha)
+        if m_work:
+            empurrar(
+                "fact",
+                f"{nome_agente} · Executando agora",
+                bloco,
+                status="in_progress",
+                edge_type="output",
+            )
+            continue
+
+        # 5. Bloqueio explícito narrado pelo agente
+        low = linha.lower()
+        if any(k in low for k in ("ficou bloqueada", "bloqueado", "aguardando aprovação", "would you like to make")):
+            empurrar(
+                "gate",
+                f"Bloqueio / Confirmação · {nome_agente}",
+                bloco,
+                status="blocked",
+                edge_type="gate",
+                prioridade="P9",
+            )
+            continue
+
+        # 6. Conclusão / Aprovação / Verificação (Proof)
+        if any(k in low for k in ("concluída", "concluido", "aprovado", "parecer final", "sintaxe javascript validada", "contract verified", "verificação")):
+            m_tid = RE_TASK_ID.search(bloco)
+            tid_tag = f"{m_tid.group(1)} · " if m_tid else ""
+            empurrar(
+                "proof",
+                f"{tid_tag}Entrega / Verificação ({nome_agente})",
+                bloco,
+                status="completed",
+                edge_type="proof",
+            )
+            continue
+
+        # 7. Delegação narrada pela Minerva ("Aprovação enviada ao Back-End...")
+        if ag_chave == "minerva" and any(k in low for k in ("aprovação enviada ao", "despachad", "aguardando a conclusão de")):
+            alvo_det = ""
+            for cand in ("back-end", "front-end", "test-qa", "reviewer"):
+                if cand in low:
+                    alvo_det = _normalizar_nome_agente(cand)
+                    break
+            m_tid = RE_TASK_ID.search(bloco)
+            tid_tag = f"{m_tid.group(1)} · " if m_tid else ""
+            empurrar(
+                "intent",
+                f"{tid_tag}Despacho → {alvo_det or 'Time'}",
+                bloco,
+                status="in_progress",
+                edge_type="intent_chain",
+                prioridade="P7",
+                alvo_delegado=alvo_det,
+            )
+            continue
+
+        # 8. Resumo / progresso substantivo em bullet (Codex `• A implementação...`)
+        if linha.startswith("• ") and len(linha) > 35:
+            m_tid = RE_TASK_ID.search(bloco)
+            tid_tag = f"{m_tid.group(1)} · " if m_tid else ""
+            empurrar(
+                "fact",
+                f"{tid_tag}{nome_agente} · Progresso",
+                bloco[2:].strip(),
+                status="in_progress" if estado_vivo == "trabalhando" else "completed",
+                edge_type="output",
+            )
+
+    # Limita aos 4 passos mais recentes e relevantes por terminal para manter o grafo limpo
+    if len(passos) > 4:
+        passos = passos[-4:]
+
+    # Se o agente está trabalhando e o último passo ficou 'completed', marca como 'in_progress'
+    if passos and estado_vivo == "trabalhando" and passos[-1]["status"] == "completed" and passos[-1]["type"] != "proof":
+        passos[-1]["status"] = "in_progress"
+
+    return passos
+
+
+def construir_fluxo(projeto_dir: Path, dados_painel: dict = None, board: dict = None, logs: list = None, telas: dict = None):
     """Constrói o grafo DAG de execução (Explore Chain) do workspace ativo."""
     projeto_dir = Path(projeto_dir).resolve()
     dados_painel = dados_painel if isinstance(dados_painel, dict) else {}
     board = board if isinstance(board, dict) else {}
     logs = logs if isinstance(logs, list) else []
+    telas = telas if isinstance(telas, dict) else {}
 
     agentes = dados_painel.get("agentes") or []
     quadro = dados_painel.get("quadro") or {}
@@ -387,16 +607,83 @@ def construir_fluxo(projeto_dir: Path, dados_painel: dict = None, board: dict = 
             tasks_por_agente.setdefault(ag_chave, []).append(nid)
             ultimo_intent_por_agente[ag_chave] = nid
 
-    # 4. Nós de Fato / Atividade ao vivo (Fact) — terminais ativos do Maestri
-    for ag in agentes:
+    # 4. Passos reais ao vivo extraídos das telas dos terminais do Maestri (pensamentos, comandos, delegações, bloqueios, entregas)
+    delegacao_minerva_por_alvo = {}
+
+    # Processa Minerva primeiro para que delegações sirvam de âncora para os demais agentes
+    agentes_ordenados = sorted(
+        agentes,
+        key=lambda a: 0 if _normalizar_nome_agente(a.get("nome", "")) == "minerva" else 1,
+    )
+
+    for ag in agentes_ordenados:
         ag_nome = ag.get("nome") or "Agente"
         ag_chave = _normalizar_nome_agente(ag_nome)
+        texto_tela = telas.get(ag_nome) or ""
+        passos_tela = _extrair_passos_terminal(ag_nome, texto_tela, ag)
+
+        if passos_tela:
+            # Escolhe o nó pai inicial da cadeia deste agente
+            pai_atual = ancora_delegacao
+            if ag_chave != "minerva":
+                for tid in tasks_por_agente.get(ag_chave, []):
+                    if node_index[tid]["status"] == "in_progress":
+                        pai_atual = tid
+                        break
+                else:
+                    if ultimo_intent_por_agente.get(ag_chave):
+                        pai_atual = ultimo_intent_por_agente[ag_chave]
+                    elif delegacao_minerva_por_alvo.get(ag_chave):
+                        pai_atual = delegacao_minerva_por_alvo[ag_chave]
+
+            for p_idx, passo in enumerate(passos_tela):
+                pid_no = f"live-{ag_chave or seq[0]}-{p_idx + 1}"
+                col_pai = node_index[pai_atual]["col_hint"] if pai_atual in node_index else 1
+                add_node({
+                    "id": pid_no,
+                    "type": passo["type"],
+                    "title": passo["title"],
+                    "summary": passo["summary"],
+                    "details": passo["details"],
+                    "status": passo["status"],
+                    "priority": passo.get("priority") or "",
+                    "agent": ag_nome,
+                    "model": ag.get("modelo") or "",
+                    "branch": ag.get("branch") or "",
+                    "col_hint": min(6, col_pai + 1),
+                    "source": "terminal-live",
+                    "meta": {"estado": ag.get("estado"), "contexto_pct": ag.get("contexto_pct")},
+                })
+                add_edge(pai_atual, pid_no, passo.get("edge_type") or "output")
+                if ag_chave == "minerva" and passo.get("alvo_delegado"):
+                    delegacao_minerva_por_alvo[passo["alvo_delegado"]] = pid_no
+                pai_atual = pid_no
+
+            # Se o agente tiver aviso de limite/erro, liga ao último passo
+            if ag.get("aviso"):
+                gid = f"gate-aviso-{ag_chave or seq[0]}"
+                add_node({
+                    "id": gid,
+                    "type": "gate",
+                    "title": f"Alerta · {ag_nome}",
+                    "summary": str(ag.get("aviso"))[:220],
+                    "details": f"Aviso detectado no terminal de {ag_nome}: {ag.get('aviso')}",
+                    "status": "blocked",
+                    "priority": "P9",
+                    "agent": ag_nome,
+                    "model": ag.get("modelo") or "",
+                    "col_hint": min(6, node_index[pai_atual]["col_hint"] + 1),
+                    "source": "terminal-alert",
+                })
+                add_edge(pai_atual, gid, "gate", "Gate")
+            continue
+
+        # Fallback quando não há buffer da tela, mas há sinal no dados.json
         atividade = (ag.get("atividade") or "").strip()
         ultima_fala = (ag.get("ultima_fala") or "").strip()
         estado = ag.get("estado") or "sem_leitura"
         missao_txt = ((ag.get("missao") or {}).get("texto") or "").strip()
 
-        # Só gera nó de Fato se houver sinal vivo real (trabalhando, atividade, fala ou aviso)
         tem_sinal = bool(atividade or ultima_fala or estado in ("trabalhando", "ocioso", "esperando"))
         if not tem_sinal and not ag.get("aviso"):
             continue
@@ -434,8 +721,7 @@ def construir_fluxo(projeto_dir: Path, dados_painel: dict = None, board: dict = 
             "meta": {"estado": estado, "contexto_pct": ag.get("contexto_pct")},
         })
 
-        # Conecta à task em andamento daquele agente ou à âncora
-        pai_fact = ancora_delegacao
+        pai_fact = delegacao_minerva_por_alvo.get(ag_chave) or ancora_delegacao
         for tid in tasks_por_agente.get(ag_chave, []):
             if node_index[tid]["status"] == "in_progress":
                 pai_fact = tid
@@ -445,7 +731,6 @@ def construir_fluxo(projeto_dir: Path, dados_painel: dict = None, board: dict = 
                 pai_fact = ultimo_intent_por_agente[ag_chave]
         add_edge(pai_fact, fid, "output", "Output")
 
-        # Se o agente tiver aviso de limite/erro, gera nó Gate
         if ag.get("aviso"):
             gid = f"gate-aviso-{ag_chave or seq[0]}"
             add_node({
@@ -509,9 +794,9 @@ def construir_fluxo(projeto_dir: Path, dados_painel: dict = None, board: dict = 
                 break
         add_edge(pai_pr, pr_id, "proof", "Proof")
 
-    # Se não houver PRs mas houver tasks concluídas, cria um nó consolidador de entregas quando há >0 concluídas
-    concluidas_exec = [n for n in nodes if n["type"] == "intent" and n["status"] == "completed"]
-    if not prs and concluidas_exec:
+    # Se não houver PRs mas houver tasks concluídas no Kanban, cria um nó consolidador de entregas
+    concluidas_exec = [n for n in nodes if n["type"] == "intent" and n["source"] == "kanban" and n["status"] == "completed"]
+    if not prs and cards_execucao and concluidas_exec:
         add_node({
             "id": "proof-deliverables",
             "type": "proof",

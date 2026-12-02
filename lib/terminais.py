@@ -82,6 +82,24 @@ def resolver_socket_maestri():
     return env_sock
 
 
+def resolver_pipe_maestri():
+    """Localiza o named pipe do Maestri no Windows (\\\\.\\pipe\\maestri-*) caso não esteja no ambiente."""
+    env_pipe = os.environ.get("MAESTRI_PIPE")
+    if env_pipe:
+        return env_pipe
+    if sys.platform != "win32":
+        return None
+    try:
+        pipes = sorted(
+            [p for p in os.listdir(r"\\.\pipe\\") if p.lower().startswith("maestri-")]
+        )
+        if pipes:
+            return r"\\.\pipe\\" + pipes[0]
+    except Exception:
+        pass
+    return None
+
+
 MAPA_AGENT_TYPE = {
     "antigravity_cli": "agy",
     "codex": "codex",
@@ -194,6 +212,9 @@ class MaestriTerminais:
         sock = resolver_socket_maestri()
         if sock:
             env["MAESTRI_SOCKET"] = sock
+        pipe = resolver_pipe_maestri()
+        if pipe:
+            env["MAESTRI_PIPE"] = pipe
         ws = inspecionar_workspace_maestri()
         if nome_alvo:
             peers = ws["peers_por_nome"].get(nome_alvo) or []
