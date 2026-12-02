@@ -448,22 +448,20 @@
   .eco-tabela-rot th { font-size: 10.5px; font-weight: 500; color: var(--apagado); border-top: 0; padding-top: 4px; padding-bottom: 4px; }
   .eco-modelo-pill { display: inline-block; font-size: 11px; font-weight: 550; color: var(--tinta); background: var(--sup2); border: 1px solid var(--fio); border-radius: 6px; padding: 2px 8px; }
 
-  /* ---------- Fluxo de Execução (Explore Chain — Tema Escuro) ---------- */
-  .view-grafo-wrap { width: 100%; max-width: 1480px; margin: 0 auto; padding: 14px 20px; }
-  .grafo-container { display: flex; gap: 14px; position: relative; width: 100%; min-height: 600px; height: calc(100vh - 185px); }
+  /* ---------- Fluxo de Execução (Explore Chain — Full-Canvas ARTEX Dark) ---------- */
+  .fluxo-wrap {
+    width: 100%; padding: 0; margin: 0;
+  }
   .grafo-viewport {
-    flex: 1; position: relative; overflow: hidden; border-radius: 10px;
+    width: 100%; height: calc(100vh - 118px); min-height: 540px;
+    position: relative; overflow: hidden; border-radius: 12px;
     border: 1px solid var(--fio);
-    background-color: #09090c;
-    background-image: radial-gradient(circle, rgba(255,255,255,0.09) 1px, transparent 1px);
+    background-color: #09090d;
+    background-image: radial-gradient(circle, rgba(255,255,255,0.10) 1px, transparent 1px);
     background-size: 20px 20px;
     cursor: grab; user-select: none;
   }
   .grafo-viewport:active { cursor: grabbing; }
-  :root[data-tema="claro"] .grafo-viewport {
-    background-color: #0d0e12;
-    background-image: radial-gradient(circle, rgba(255,255,255,0.10) 1px, transparent 1px);
-  }
 
   .fluxo-stage {
     position: absolute; inset: 0; transform-origin: 0 0; will-change: transform;
@@ -473,13 +471,13 @@
   }
   .fluxo-nodes-layer { position: absolute; top: 0; left: 0; }
 
-  /* Legenda flutuante estilo ARTEX */
+  /* Legenda flutuante estilo ARTEX (topo esquerdo) */
   .fluxo-legenda {
-    position: absolute; top: 12px; left: 12px; z-index: 20;
-    background: rgba(14, 14, 18, 0.92); backdrop-filter: blur(8px);
-    border: 1px solid rgba(255,255,255,0.1); border-radius: 10px;
+    position: absolute; top: 14px; left: 14px; z-index: 20;
+    background: rgba(15, 15, 20, 0.90); backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,0.09); border-radius: 10px;
     padding: 8px 12px; display: flex; flex-direction: column; gap: 6px;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.45); max-width: calc(100% - 24px);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45); max-width: calc(100% - 140px);
   }
   .fluxo-legenda-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .fluxo-leg-chip {
@@ -490,21 +488,36 @@
   }
   .fluxo-leg-chip:hover { background: rgba(255,255,255,0.07); color: #fff; }
   .fluxo-leg-chip.ativo { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.22); color: #fff; }
-  .fluxo-leg-chip.inativo { opacity: 0.35; }
+  .fluxo-leg-chip.inativo { opacity: 0.32; }
   .fluxo-leg-dot {
-    width: 14px; height: 14px; border-radius: 4px; display: inline-flex;
+    width: 15px; height: 15px; border-radius: 4px; display: inline-flex;
     align-items: center; justify-content: center; font-size: 9px; font-weight: 700; color: #fff;
   }
   .fluxo-leg-edge { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: #a1a1aa; }
   .fluxo-leg-line { width: 14px; height: 0; border-top: 2px solid currentColor; display: inline-block; }
   .fluxo-leg-line.dash { border-top-style: dashed; }
 
+  /* Ações discretas no topo direito */
+  .fluxo-top-actions {
+    position: absolute; top: 14px; right: 14px; z-index: 20;
+    display: flex; align-items: center; gap: 6px;
+    background: rgba(15, 15, 20, 0.88); backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; padding: 4px 6px;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.4);
+  }
+  .fluxo-mini-btn {
+    background: transparent; border: 0; color: #a1a1aa; font-size: 11px; font-weight: 550;
+    padding: 4px 8px; border-radius: 5px; cursor: pointer; font-family: inherit;
+    transition: background 120ms, color 120ms;
+  }
+  .fluxo-mini-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
+
   /* Controles de zoom (inferior esquerdo) */
   .fluxo-zoom-ctrl {
-    position: absolute; bottom: 14px; left: 14px; z-index: 20;
+    position: absolute; bottom: 16px; left: 16px; z-index: 20;
     display: flex; flex-direction: column; gap: 2px;
-    background: rgba(14, 14, 18, 0.92); backdrop-filter: blur(8px);
-    border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 3px;
+    background: rgba(15, 15, 20, 0.92); backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; padding: 3px;
     box-shadow: 0 6px 18px rgba(0,0,0,0.45);
   }
   .fluxo-zoom-btn {
@@ -517,37 +530,37 @@
 
   /* Minimapa (inferior direito) */
   .fluxo-minimap {
-    position: absolute; bottom: 14px; right: 14px; z-index: 20;
-    width: 164px; height: 102px; border-radius: 8px; overflow: hidden;
-    background: rgba(14, 14, 18, 0.92); backdrop-filter: blur(8px);
-    border: 1px solid rgba(255,255,255,0.1);
+    position: absolute; bottom: 16px; right: 16px; z-index: 20;
+    width: 172px; height: 106px; border-radius: 9px; overflow: hidden;
+    background: rgba(15, 15, 20, 0.92); backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,0.09);
     box-shadow: 0 6px 18px rgba(0,0,0,0.45); cursor: pointer;
   }
   .fluxo-minimap svg { width: 100%; height: 100%; display: block; }
 
   /* Cards de Nó estilo ARTEX no tema escuro */
   .fluxo-card {
-    position: absolute; width: 264px; min-height: 118px;
-    background: #121217; border: 1.5px solid rgba(148,163,184,0.35);
-    border-radius: 10px; padding: 10px 12px 9px;
+    position: absolute; width: 264px; min-height: 122px;
+    background: #121218; border: 1.5px solid rgba(148,163,184,0.35);
+    border-radius: 11px; padding: 10px 12px 9px;
     display: flex; flex-direction: column; gap: 6px;
     color: #f4f4f5; cursor: pointer;
-    box-shadow: 0 6px 20px rgba(0,0,0,0.42);
+    box-shadow: 0 6px 22px rgba(0,0,0,0.45);
     transition: border-color 140ms, box-shadow 140ms, transform 140ms;
   }
   .fluxo-card:hover {
     transform: translateY(-1px);
-    box-shadow: 0 10px 26px rgba(0,0,0,0.55);
+    box-shadow: 0 10px 28px rgba(0,0,0,0.6);
   }
   .fluxo-card.selecionado {
-    box-shadow: 0 0 0 2px rgba(255,255,255,0.22), 0 12px 28px rgba(0,0,0,0.65);
+    box-shadow: 0 0 0 2px rgba(255,255,255,0.24), 0 12px 30px rgba(0,0,0,0.65);
   }
   .fluxo-card.em-progresso {
     animation: fluxoPulseBorder 2.4s ease-in-out infinite;
   }
   @keyframes fluxoPulseBorder {
-    0%, 100% { box-shadow: 0 6px 20px rgba(0,0,0,0.42), 0 0 0 0 rgba(56,189,248,0.0); }
-    50% { box-shadow: 0 6px 22px rgba(0,0,0,0.5), 0 0 0 3px rgba(56,189,248,0.18); }
+    0%, 100% { box-shadow: 0 6px 22px rgba(0,0,0,0.45), 0 0 0 0 rgba(56,189,248,0.0); }
+    50% { box-shadow: 0 6px 24px rgba(0,0,0,0.55), 0 0 0 3px rgba(56,189,248,0.20); }
   }
   .fluxo-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .fluxo-card-tipo { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 650; color: #f4f4f5; }
@@ -567,9 +580,9 @@
     display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
   }
   .fluxo-card-resumo {
-    font-size: 11px; color: #a1a1aa; line-height: 1.38;
+    font-size: 11px; color: #a1a1aa; line-height: 1.4;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-    min-height: 29px;
+    min-height: 30px;
   }
   .fluxo-card-foot {
     display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -590,26 +603,42 @@
   }
   .fluxo-card-seq { font-variant-numeric: tabular-nums; color: #52525b; font-weight: 600; }
 
-  /* Drawer Lateral de Inspeção do Nó */
-  .grafo-drawer { width: 350px; background: var(--sup); border: 1px solid var(--fio); border-radius: 10px; display: flex; flex-direction: column; overflow: hidden; box-shadow: -4px 0 16px rgba(0,0,0,0.18); }
-  .grafo-drawer-header { padding: 12px 14px; border-bottom: 1px solid var(--fio); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .grafo-drawer-body { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
-
+  /* Popover flutuante de detalhe (só abre ao clicar em um nó) */
+  .fluxo-popover {
+    position: absolute; top: 58px; right: 14px; bottom: 132px; width: 340px; z-index: 25;
+    background: rgba(15, 15, 20, 0.96); backdrop-filter: blur(12px);
+    border: 1px solid rgba(255,255,255,0.12); border-radius: 12px;
+    display: none; flex-direction: column; overflow: hidden;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.65);
+  }
+  .fluxo-popover.aberto { display: flex; }
+  .fluxo-popover-head {
+    padding: 12px 14px; border-bottom: 1px solid rgba(255,255,255,0.08);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .fluxo-popover-close {
+    background: transparent; border: 0; color: #a1a1aa; font-size: 16px; line-height: 1;
+    cursor: pointer; padding: 4px 6px; border-radius: 6px;
+  }
+  .fluxo-popover-close:hover { background: rgba(255,255,255,0.08); color: #fff; }
+  .fluxo-popover-body {
+    flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+  }
   .fluxo-detalhe-box {
-    background: var(--sup2); border: 1px solid var(--fio); border-radius: 8px;
-    padding: 10px; font-size: 11.5px; color: var(--tinta2); line-height: 1.45;
-    white-space: pre-wrap; word-break: break-word; max-height: 190px; overflow-y: auto;
+    background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px;
+    padding: 10px; font-size: 11.5px; color: #d4d4d8; line-height: 1.48;
+    white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow-y: auto;
   }
   .fluxo-chk-item {
     display: flex; align-items: flex-start; gap: 6px; font-size: 11px;
-    padding: 5px 7px; background: var(--sup2); border: 1px solid var(--fio); border-radius: 5px;
-    color: var(--tinta);
+    padding: 5px 7px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 6px; color: #e4e4e7;
   }
-  .fluxo-chk-item.feito { color: var(--apagado); text-decoration: line-through; }
-  .grafo-btn-acao { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 600; cursor: pointer; border: 1px solid var(--fio); background: var(--sup2); color: var(--tinta); transition: all 120ms; }
-  .grafo-btn-acao:hover { background: var(--fio-forte); border-color: var(--tinta2); }
-  .grafo-btn-acao.destaque { background: var(--bom); color: #fff; border-color: transparent; }
-  .grafo-btn-acao.destaque:hover { opacity: 0.9; }
+  .fluxo-chk-item.feito { color: #71717a; text-decoration: line-through; }
+  .fluxo-empty-msg {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #71717a; font-size: 12.5px; pointer-events: none; text-align: center; padding: 24px;
+  }
 </style>
 </head>
 <body>
@@ -692,129 +721,66 @@
   </section>
 </div>
 
-<!-- View de Fluxo de Execução (Explore Chain) -->
-<div id="view-grafo" style="display: none; padding: 14px 20px; max-width: 1480px; margin: 0 auto; width: 100%;">
-  <section class="cartao" style="width: 100%; padding: 0; overflow: hidden;">
-    <div class="cabeca" style="padding: 12px 18px; border-bottom: 1px solid var(--fio); flex-wrap: wrap; gap: 10px;">
-      <div>
-        <h2>Fluxo de Execução · Explore Chain <span class="conta" id="grafo-stats-modulos">0 nós</span></h2>
-        <span class="nota" id="grafo-stats-subtitulo">Sincronizando demanda, delegações e terminais ativos...</span>
-      </div>
-      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-        <button class="filtro-chip ativo" data-status="todos" onclick="filtrarStatusFluxo('todos', this)">Todos</button>
-        <button class="filtro-chip" data-status="in_progress" onclick="filtrarStatusFluxo('in_progress', this)">Em progresso</button>
-        <button class="filtro-chip" data-status="completed" onclick="filtrarStatusFluxo('completed', this)">Concluído</button>
-        <button class="filtro-chip" data-status="pending" onclick="filtrarStatusFluxo('pending', this)">Aguardando</button>
-        <button class="filtro-chip" data-status="blocked" onclick="filtrarStatusFluxo('blocked', this)">Bloqueado</button>
-        <button class="filtro-chip" type="button" onclick="reorganizarFluxo()" title="Restaurar layout automático">Reorganizar</button>
-        <button class="filtro-chip" type="button" onclick="recarregarGrafo()" title="Atualizar fluxo agora">Atualizar</button>
-      </div>
+<!-- View de Fluxo de Execução (Full-Canvas Estilo ARTEX) -->
+<div id="view-grafo" class="fluxo-wrap" style="display: none;">
+  <div class="grafo-viewport" id="grafo-viewport">
+    <!-- Legenda Flutuante (Topo Esquerdo) -->
+    <div class="fluxo-legenda" id="fluxo-legenda">
+      <div class="fluxo-legenda-row" id="fluxo-legenda-tipos"></div>
+      <div class="fluxo-legenda-row" id="fluxo-legenda-arestas" style="padding-top:4px; border-top:1px solid rgba(255,255,255,0.07);"></div>
     </div>
 
-    <div class="grafo-container" style="padding: 14px 16px;">
-      <!-- Canvas Interativo Estilo ARTEX (Tema Escuro) -->
-      <div class="grafo-viewport" id="grafo-viewport">
-        <!-- Legenda Flutuante -->
-        <div class="fluxo-legenda" id="fluxo-legenda">
-          <div class="fluxo-legenda-row" id="fluxo-legenda-tipos"></div>
-          <div class="fluxo-legenda-row" id="fluxo-legenda-arestas" style="padding-top:4px; border-top:1px solid rgba(255,255,255,0.07);"></div>
-        </div>
-
-        <!-- Stage Pan/Zoom -->
-        <div class="fluxo-stage" id="fluxo-stage">
-          <svg class="fluxo-edges-svg" id="fluxo-edges-svg" width="3200" height="2000"></svg>
-          <div class="fluxo-nodes-layer" id="fluxo-nodes-layer"></div>
-        </div>
-
-        <!-- Controles de Zoom (Inferior Esquerdo) -->
-        <div class="fluxo-zoom-ctrl">
-          <button class="fluxo-zoom-btn" type="button" onclick="zoomGrafo(1.18)" title="Aumentar zoom">+</button>
-          <button class="fluxo-zoom-btn" type="button" onclick="zoomGrafo(0.84)" title="Diminuir zoom">−</button>
-          <button class="fluxo-zoom-btn" type="button" onclick="ajustarVisaoFluxo()" title="Ajustar fluxo na tela">⊡</button>
-        </div>
-
-        <!-- Minimapa (Inferior Direito) -->
-        <div class="fluxo-minimap" id="fluxo-minimap" title="Clique para centralizar">
-          <svg id="fluxo-minimap-svg" viewBox="0 0 164 102"></svg>
-        </div>
-      </div>
-
-      <!-- Drawer Lateral de Detalhes do Nó -->
-      <div class="grafo-drawer" id="grafo-drawer">
-        <div class="grafo-drawer-header">
-          <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-            <span class="fluxo-card-ico" id="drawer-icone" style="background:#38bdf8; width:24px; height:24px; border-radius:6px;">●</span>
-            <div style="min-width:0;">
-              <strong style="font-size:13px; color:var(--tinta); display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" id="drawer-titulo">Selecione um Nó</strong>
-              <div style="font-size:10.5px; color:var(--apagado);" id="drawer-subtitulo">Clique em qualquer card do fluxo</div>
-            </div>
-          </div>
-          <span class="eco-tag" id="drawer-categoria-tag">FLUXO</span>
-        </div>
-
-        <div class="grafo-drawer-body">
-          <!-- Metadados Rápidos -->
-          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px;">
-            <div class="eco-card" style="padding:6px 10px;">
-              <span style="font-size:10px; color:var(--apagado);">AGENTE / PAPEL</span>
-              <strong style="font-size:12px; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" id="drawer-stat-agente">—</strong>
-            </div>
-            <div class="eco-card" style="padding:6px 10px;">
-              <span style="font-size:10px; color:var(--apagado);">MODELO / STATUS</span>
-              <strong style="font-size:12px; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" id="drawer-stat-modelo">—</strong>
-            </div>
-          </div>
-
-          <!-- Pensamento / Descrição Completa -->
-          <div style="display:flex; flex-direction:column; gap:5px;">
-            <span style="font-size:10px; font-weight:700; color:var(--apagado); text-transform:uppercase; letter-spacing:0.3px;">Contexto &amp; Raciocínio</span>
-            <div class="fluxo-detalhe-box" id="drawer-detalhes">Clique em um nó do diagrama para inspecionar o pensamento, atividade do terminal ou critérios da tarefa.</div>
-          </div>
-
-          <!-- Checklist (quando o nó for uma task do Kanban) -->
-          <div id="drawer-secao-checklist" style="display:none; flex-direction:column; gap:5px;">
-            <span style="font-size:10px; font-weight:700; color:var(--apagado); text-transform:uppercase; letter-spacing:0.3px;">Checklist da Task</span>
-            <div id="drawer-lista-checklist" style="display:flex; flex-direction:column; gap:4px; max-height:150px; overflow-y:auto;"></div>
-          </div>
-
-          <!-- Registrar Nó / Pensamento no Fluxo -->
-          <div style="display:flex; flex-direction:column; gap:6px; background:var(--sup2); border:1px solid var(--fio); border-radius:8px; padding:10px;">
-            <span style="font-size:10px; font-weight:700; color:var(--apagado); text-transform:uppercase; letter-spacing:0.3px;">Adicionar Passo ao Fluxo</span>
-            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px;">
-              <select id="fluxo-novo-tipo" style="background:var(--sup); border:1px solid var(--fio); color:var(--tinta); padding:4px 7px; border-radius:4px; font-size:11px; font-family:inherit;">
-                <option value="fact">Fato / Descoberta</option>
-                <option value="intent">Nova Delegação</option>
-                <option value="tip">Decisão / Nota</option>
-                <option value="gate">Gate / Bloqueio</option>
-                <option value="proof">Entrega / Prova</option>
-              </select>
-              <input id="fluxo-novo-titulo" type="text" placeholder="Título curto..." style="background:var(--sup); border:1px solid var(--fio); color:var(--tinta); padding:4px 7px; border-radius:4px; font-size:11px; font-family:inherit;">
-            </div>
-            <textarea id="fluxo-novo-resumo" rows="2" placeholder="Descreva o fato, decisão ou próximo passo ligado ao nó selecionado..." style="background:var(--sup); border:1px solid var(--fio); color:var(--tinta); padding:6px; border-radius:4px; font-size:11px; font-family:inherit; resize:vertical;"></textarea>
-            <button class="grafo-btn-acao" id="btn-registrar-fluxo" type="button" onclick="registrarPassoFluxo()" style="justify-content:center;">
-              <span>+ Conectar ao Nó Selecionado</span>
-            </button>
-          </div>
-
-          <!-- Despachar para Terminal Maestri -->
-          <div style="display:flex; flex-direction:column; gap:6px; background:var(--sup2); border:1px solid var(--fio); border-radius:8px; padding:10px;">
-            <span style="font-size:10px; font-weight:700; color:var(--apagado); text-transform:uppercase; letter-spacing:0.3px;">Intervir via Maestri</span>
-            <select id="drawer-select-agente" style="background:var(--sup); border:1px solid var(--fio); color:var(--tinta); padding:4px 8px; border-radius:4px; font-size:11px; font-family:inherit;">
-              <option value="Minerva">Minerva (Orquestradora)</option>
-              <option value="Back-End">Back-End</option>
-              <option value="Front-End">Front-End</option>
-              <option value="Test &amp; QA">Test &amp; QA</option>
-              <option value="Reviewer">Reviewer</option>
-            </select>
-            <textarea id="drawer-prompt-input" rows="2" style="background:var(--sup); border:1px solid var(--fio); color:var(--tinta); padding:6px; border-radius:4px; font-size:11px; font-family:inherit; resize:vertical;" placeholder="Envie uma instrução sobre este nó para o terminal..."></textarea>
-            <button class="grafo-btn-acao destaque" id="btn-despachar-modulo" type="button" onclick="despacharAcaoFluxo()" style="justify-content:center;">
-              <span>Enviar para Terminal</span>
-            </button>
-          </div>
-        </div>
-      </div>
+    <!-- Ações discretas (Topo Direito) -->
+    <div class="fluxo-top-actions">
+      <button class="fluxo-mini-btn" type="button" onclick="reorganizarFluxo()" title="Restaurar layout automático">Reorganizar</button>
+      <button class="fluxo-mini-btn" type="button" onclick="recarregarGrafo()" title="Atualizar fluxo agora">Atualizar</button>
     </div>
-  </section>
+
+    <!-- Stage Pan/Zoom -->
+    <div class="fluxo-stage" id="fluxo-stage">
+      <svg class="fluxo-edges-svg" id="fluxo-edges-svg" width="3200" height="2000"></svg>
+      <div class="fluxo-nodes-layer" id="fluxo-nodes-layer"></div>
+    </div>
+
+    <div class="fluxo-empty-msg" id="fluxo-empty-msg" style="display:none;"></div>
+
+    <!-- Popover Flutuante de Detalhe (abre apenas ao clicar em um nó) -->
+    <aside class="fluxo-popover" id="fluxo-popover" aria-label="Detalhes do nó">
+      <div class="fluxo-popover-head">
+        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+          <span class="fluxo-card-ico" id="drawer-icone" style="background:#38bdf8; width:22px; height:22px; border-radius:6px;">●</span>
+          <div style="min-width:0;">
+            <strong style="font-size:12.5px; color:#fff; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" id="drawer-titulo">—</strong>
+            <div style="font-size:10px; color:#a1a1aa;" id="drawer-subtitulo">—</div>
+          </div>
+        </div>
+        <button class="fluxo-popover-close" type="button" onclick="fecharDetalheFluxo()" title="Fechar (Esc)">×</button>
+      </div>
+      <div class="fluxo-popover-body">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11px; color:#a1a1aa;">
+          <span id="drawer-stat-agente">—</span>
+          <span id="drawer-stat-modelo" style="color:#d4d4d8;">—</span>
+        </div>
+        <div class="fluxo-detalhe-box" id="drawer-detalhes"></div>
+        <div id="drawer-secao-checklist" style="display:none; flex-direction:column; gap:5px;">
+          <span style="font-size:10px; font-weight:700; color:#71717a; text-transform:uppercase; letter-spacing:0.3px;">Checklist</span>
+          <div id="drawer-lista-checklist" style="display:flex; flex-direction:column; gap:4px;"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Controles de Zoom (Inferior Esquerdo) -->
+    <div class="fluxo-zoom-ctrl">
+      <button class="fluxo-zoom-btn" type="button" onclick="zoomGrafo(1.18)" title="Aumentar zoom">+</button>
+      <button class="fluxo-zoom-btn" type="button" onclick="zoomGrafo(0.84)" title="Diminuir zoom">−</button>
+      <button class="fluxo-zoom-btn" type="button" onclick="ajustarVisaoFluxo()" title="Ajustar fluxo na tela">⊡</button>
+    </div>
+
+    <!-- Minimapa (Inferior Direito) -->
+    <div class="fluxo-minimap" id="fluxo-minimap" title="Clique para centralizar">
+      <svg id="fluxo-minimap-svg" viewBox="0 0 172 106"></svg>
+    </div>
+  </div>
 </div>
 
 <main id="principal">
@@ -1741,26 +1707,20 @@ function hexParaRgba(hex, alpha) {
 
 window.carregarERenderizarGrafo = function (forcar) {
   fetch("/api/flow?t=" + Date.now())
-    .then(function (r) { return r.json(); })
+    .then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    })
     .then(function (dados) {
       estadoGrafo.dados = dados;
       var nodes = dados.nodes || [];
-      var edges = dados.edges || [];
+      if (el("fluxo-empty-msg")) {
+        el("fluxo-empty-msg").style.display = nodes.length ? "none" : "flex";
+        el("fluxo-empty-msg").textContent = nodes.length ? "" : "Nenhum nó no fluxo ainda.";
+      }
 
       if (el("badge-grafo-count")) {
         el("badge-grafo-count").textContent = String(nodes.length);
-      }
-      if (el("grafo-stats-modulos")) {
-        el("grafo-stats-modulos").textContent = nodes.length + " nós · " + edges.length + " conexões";
-      }
-      if (el("grafo-stats-subtitulo")) {
-        var st = (dados.stats && dados.stats.por_status) || {};
-        el("grafo-stats-subtitulo").textContent =
-          "Workspace: " + (dados.nome || "projeto") +
-          " · Em progresso: " + (st.in_progress || 0) +
-          " · Concluídos: " + (st.completed || 0) +
-          " · Gates: " + (st.blocked || 0) +
-          (dados.stats && dados.stats.tem_flow_jsonl ? " · .agents/flow.jsonl ativo" : "");
       }
 
       // Inicializa posições apenas para nós novos (mantendo arrastos manuais)
@@ -1788,6 +1748,10 @@ window.carregarERenderizarGrafo = function (forcar) {
     })
     .catch(function (err) {
       console.warn("[Fluxo] Erro ao carregar /api/flow:", err);
+      if (el("fluxo-empty-msg")) {
+        el("fluxo-empty-msg").style.display = "flex";
+        el("fluxo-empty-msg").textContent = "Endpoint /api/flow indisponível (" + err.message + "). Reinicie o painel.py para carregar o novo motor de fluxo.";
+      }
     });
 };
 
@@ -2019,10 +1983,9 @@ function preencherDrawerFluxo(node) {
     ico.innerHTML = FLUXO_ICONES[node.icone] || "●";
   }
   el("drawer-titulo").textContent = node.title || node.id;
-  el("drawer-subtitulo").textContent = (node.type_label || "Nó") + " · #" + (node.seq || "-") + (node.source ? " · " + node.source : "");
-  el("drawer-categoria-tag").textContent = (FLUXO_STATUS_LABEL[node.status] || node.status || "").toUpperCase();
+  el("drawer-subtitulo").textContent = (node.type_label || "Nó") + " · #" + (node.seq || "-") + " · " + (FLUXO_STATUS_LABEL[node.status] || node.status || "");
   el("drawer-stat-agente").textContent = node.agent || "Minerva";
-  el("drawer-stat-modelo").textContent = node.model || (FLUXO_STATUS_LABEL[node.status] || "—");
+  el("drawer-stat-modelo").textContent = node.model || (node.branch || "—");
   el("drawer-detalhes").textContent = node.details || node.summary || "Sem detalhes adicionais.";
 
   var secChk = el("drawer-secao-checklist");
@@ -2042,19 +2005,16 @@ function preencherDrawerFluxo(node) {
       boxChk.innerHTML = "";
     }
   }
-
-  // Seleciona automaticamente o agente do nó no dropdown se existir
-  var selAg = el("drawer-select-agente");
-  if (selAg && node.agent) {
-    var alvo = node.agent.toLowerCase();
-    for (var i = 0; i < selAg.options.length; i++) {
-      if (alvo.indexOf(selAg.options[i].value.toLowerCase()) !== -1) {
-        selAg.selectedIndex = i;
-        break;
-      }
-    }
-  }
+  var pop = el("fluxo-popover");
+  if (pop) pop.classList.add("aberto");
 }
+
+window.fecharDetalheFluxo = function () {
+  estadoGrafo.nodeSel = null;
+  var pop = el("fluxo-popover");
+  if (pop) pop.classList.remove("aberto");
+  desenharFluxo();
+};
 
 window.selecionarNoGrafo = function (nodeId) {
   if (estadoGrafo.dragMoved) return;
@@ -2234,7 +2194,7 @@ setTimeout(function () {
   if (!vp) return;
 
   vp.addEventListener("mousedown", function (ev) {
-    if (ev.target.closest && (ev.target.closest(".fluxo-card") || ev.target.closest(".fluxo-legenda") || ev.target.closest(".fluxo-zoom-ctrl") || ev.target.closest(".fluxo-minimap"))) {
+    if (ev.target.closest && (ev.target.closest(".fluxo-card") || ev.target.closest(".fluxo-legenda") || ev.target.closest(".fluxo-top-actions") || ev.target.closest(".fluxo-popover") || ev.target.closest(".fluxo-zoom-ctrl") || ev.target.closest(".fluxo-minimap"))) {
       return;
     }
     estadoGrafo.isPanning = true;
@@ -2436,6 +2396,7 @@ try { localStorage.removeItem("painel-layout"); } catch (e) {}
 document.documentElement.removeAttribute("data-layout");
 document.addEventListener("keydown", function (ev) {
   if (ev.key === "Escape") {        /* volta todas as linhas e pedidos para a frente */
+    if (window.fecharDetalheFluxo) fecharDetalheFluxo();
     viradores.forEach(function (v) { if (v.virado) v.desvirar(); });
     Object.keys(abertas).forEach(function (k) { delete abertas[k]; });
     guardarAbertas();
