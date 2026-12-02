@@ -36,6 +36,7 @@ import comum
 import cotas
 import leitor
 import arquitetura
+import fluxo
 from terminais import obter_terminais
 
 NOME_FERRAMENTA = {
@@ -2513,7 +2514,27 @@ class HandlerEstatico(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(corpo)
             return
 
-        if self.path.startswith("/api/architecture") or self.path.startswith("/api/graph"):
+        if self.path.startswith("/api/flow") or self.path.startswith("/api/graph"):
+            proj = localizar_projeto_ativo()
+            pasta_saida = ESTADO_GLOBAL.get("pasta_saida") or (RAIZ / "publico")
+            dados_painel = {}
+            try:
+                caminho_dados = Path(pasta_saida) / "dados.json"
+                if caminho_dados.exists():
+                    dados_painel = json.loads(caminho_dados.read_text(encoding="utf-8", errors="ignore"))
+            except Exception:
+                dados_painel = {}
+            board = obter_ou_criar_board(proj)
+            logs = carregar_logs(proj)
+            dados_fluxo = fluxo.construir_fluxo(proj, dados_painel=dados_painel, board=board, logs=logs)
+            corpo = json.dumps(dados_fluxo, ensure_ascii=False, indent=2).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(corpo)
+            return
+
+        if self.path.startswith("/api/architecture"):
             proj = localizar_projeto_ativo()
             dados_grafo = arquitetura.escanear_arquitetura(proj)
             corpo = json.dumps(dados_grafo, ensure_ascii=False, indent=2).encode("utf-8")
@@ -2620,6 +2641,51 @@ class HandlerEstatico(http.server.SimpleHTTPRequestHandler):
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.end_headers()
                 self.wfile.write(json.dumps({"ok": True, "log": ev}, ensure_ascii=False).encode("utf-8"))
+            except Exception as e:
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "erro": str(e)}).encode("utf-8"))
+            return
+
+        if self.path.startswith("/api/flow/event"):
+            try:
+                tamanho = int(self.headers.get("Content-Length", 0))
+                payload_bruto = self.rfile.read(tamanho)
+                payload = json.loads(payload_bruto.decode("utf-8"))
+                proj = localizar_projeto_ativo()
+                ev = fluxo.registrar_evento_fluxo(proj, payload)
+                registrar_log(
+                    proj,
+                    autor=ev.get("agent", "Minerva"),
+                    acao=f"[Fluxo:{ev.get('type', 'fact')}] {ev.get('title', 'Evento')}",
+                    detalhe=ev.get("summary", ""),
+                    tipo="aviso" if ev.get("type") == "gate" else ("sucesso" if ev.get("type") == "proof" else "info"),
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": True, "evento": ev}, ensure_ascii=False).encode("utf-8"))
+            except Exception as e:
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "erro": str(e)}).encode("utf-8"))
+            return
+
+        if self.path.startswith("/api/flow/dispatch"):
+            try:
+                tamanho = int(self.headers.get("Content-Length", 0))
+                payload_bruto = self.rfile.read(tamanho)
+                payload = json.loads(payload_bruto.decode("utf-8"))
+                agente = payload.get("agente", "Minerva")
+                titulo_no = payload.get("titulo", "")
+                prompt = payload.get("prompt", "")
+                ok, msg = fluxo.despachar_no_fluxo(agente, titulo_no, prompt)
+                self.send_response(200 if ok else 400)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": ok, "mensagem": msg}, ensure_ascii=False).encode("utf-8"))
             except Exception as e:
                 self.send_response(500)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
