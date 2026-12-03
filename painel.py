@@ -2655,6 +2655,21 @@ class HandlerEstatico(http.server.SimpleHTTPRequestHandler):
                 self.wfile.write(json.dumps({"ok": False, "erro": str(e)}).encode("utf-8"))
             return
 
+        if self.path.startswith("/api/flow/merge"):
+            try:
+                proj = localizar_projeto_ativo()
+                ok, msg = fluxo.mesclar_com_anterior(proj)
+                self.send_response(200 if ok else 400)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": ok, "mensagem": msg}, ensure_ascii=False).encode("utf-8"))
+            except Exception as e:
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "erro": str(e)}).encode("utf-8"))
+            return
+
         if self.path.startswith("/api/flow/new"):
             try:
                 tamanho = int(self.headers.get("Content-Length", 0))

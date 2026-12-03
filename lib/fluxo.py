@@ -393,9 +393,12 @@ def _extrair_passos_terminal(nome_agente: str, texto_tela: str, ag_info: dict = 
 
 RE_PROMPT_USER = re.compile(r"^[>❯]\s+(.+)$")
 PALAVRAS_CONTINUACAO = (
-    "ok", "sim", "pode", "continua", "continuar", "aprovo", "aprovado",
-    "volta a acompanhar", "terminou", "como esta", "como está", "status",
-    "faz isso", "segue", "bora", "vai", "recarrega", "atualiza", "confirma",
+    "ok", "sim", "nao", "não", "pode", "continua", "continuar", "aprovo", "aprovado",
+    "volta a acompanhar", "terminou", "finalizou", "como esta", "como está", "status",
+    "faz isso", "segue", "bora", "vai", "recarrega", "atualiza", "confirma", "beleza", "valeu",
+)
+PREFIXOS_NOVA_DEMANDA = (
+    "proxima demanda", "próxima demanda", "nova demanda", "/nova", "novo fluxo",
 )
 
 
@@ -415,30 +418,20 @@ def _extrair_ultimo_prompt_usuario(texto_tela: str) -> str:
             cand = m.group(1).strip()
             if len(cand) >= 2 and not cand.startswith("/"):
                 ultimo = cand
-    return ultimo[:180]
+    return ultimo[:200]
 
 
-def _eh_continuacao_prompt(prompt_novo: str, prompt_anterior: str, task_ids_atuais: set) -> bool:
-    """Heurística simples: decide se a nova mensagem do usuário continua o fluxo atual ou abre um novo."""
-    if not prompt_novo or not prompt_anterior:
+def _eh_followup_curto(prompt_novo: str) -> bool:
+    """Retorna True apenas para confirmações/acompanhamentos curtos que continuam o fluxo atual."""
+    if not prompt_novo:
         return True
     p_low = prompt_novo.lower().strip()
-    if p_low == prompt_anterior.lower().strip():
+    if any(p_low.startswith(pref) for pref in PREFIXOS_NOVA_DEMANDA):
+        return False
+    limpo = re.sub(r"[?!.,;:\s]+", " ", p_low).strip()
+    if len(limpo) <= 28 and any(limpo == k or limpo.startswith(k + " ") or k in limpo for k in PALAVRAS_CONTINUACAO):
         return True
-    # Mensagens curtas de acompanhamento / aprovação são continuação
-    if len(p_low) <= 42 and any(k in p_low for k in PALAVRAS_CONTINUACAO):
-        return True
-    # Se cita alguma task ID da sprint atual, é continuação
-    for tid in RE_TASK_ID.findall(prompt_novo):
-        if tid in task_ids_atuais:
-            return True
-    # Sobreposição de palavras-chave (>=2 palavras de >4 letras em comum) -> continuação
-    w_novo = {w for w in re.findall(r"[a-zà-ú0-9]{5,}", p_low)}
-    w_ant = {w for w in re.findall(r"[a-zà-ú0-9]{5,}", prompt_anterior.lower())}
-    if len(w_novo & w_ant) >= 2:
-        return True
-    # Mensagem longa e sem ligação com o fluxo anterior -> nova demanda!
-    return len(p_low) < 48
+    return False
 
 
 def _caminho_historico_fluxo(projeto_dir: Path) -> Path:
@@ -506,8 +499,8 @@ def obter_fluxo_arquivado(projeto_dir: Path, session_id: str):
     return None
 
 
-def arquivar_e_iniciar_novo_fluxo(projeto_dir: Path, titulo_novo: str = "", snapshot_atual: dict = None, prompt_gatilho: str = ""):
-    """Arquiva o fluxo atual no histórico e inicia uma nova branch/sessão limpa."""
+def arquivar_e_iniciar_novo_fluxo(projeto_dir: Path, titulo_novo: str = "", snapshot_atual: dict = None, prompt_gatilho: str = "", card_ids_vistos: list = None):
+    """Arquiva o fluxo atual no histórico e inicia uma nova branch/sessão limpa com watermark."""
     estado = _carregar_estado_historico(projeto_dir)
     ativa = estado.get("ativa") or {}
     snap = snapshot_atual or ativa.get("ultimo_snapshot")
@@ -520,6 +513,7 @@ def arquivar_e_iniciar_novo_fluxo(projeto_dir: Path, titulo_novo: str = "", snap
             "criado_em": ativa.get("criado_em") or datetime.now().isoformat(),
             "arquivado_em": datetime.now().isoformat(),
             "prompt": ativa.get("ultimo_prompt") or "",
+            "passos_por_agente": ativa.get("passos_por_agente") or {},
             "snapshot": {
                 "workspace": snap.get("workspace"),
                 "nome": snap.get("nome"),
@@ -534,20 +528,64 @@ def arquivar_e_iniciar_novo_fluxo(projeto_dir: Path, titulo_novo: str = "", snap
         }
         estado["arquivados"] = [arquivado] + [a for a in (estado.get("arquivados") or []) if a.get("id") != sid]
 
+    cards_para_ignorar = set(ativa.get("ignorar_card_ids") or [])
+    for cid in (card_ids_vistos or ativa.get("card_ids_vistos") or []):
+        if cid:
+            cards_para_ignorar.add(str(cid))
+
     novo_id = f"flow-{int(time.time())}"
     estado["ativa"] = {
         "id": novo_id,
         "titulo": (titulo_novo or prompt_gatilho or "Novo Fluxo")[:90],
         "criado_em": datetime.now().isoformat(),
-        "board_titulo": "",
         "ultimo_prompt": prompt_gatilho or "",
+        "ultimo_prompt_hash": _hash_curto(prompt_gatilho) if prompt_gatilho else "",
         "passos_por_agente": {},
-        "ignorar_hashes": list(ativa.get("hashes_vistos") or [])[-120:],
+        "ignorar_hashes": list(set(ativa.get("ignorar_hashes") or []) | set(ativa.get("hashes_vistos") or []))[-240:],
         "hashes_vistos": [],
+        "ignorar_card_ids": list(cards_para_ignorar)[-120:],
+        "card_ids_vistos": [],
         "total_nos": 0,
     }
     _salvar_estado_historico(projeto_dir, estado)
     return estado["ativa"]
+
+
+def mesclar_com_anterior(projeto_dir: Path):
+    """Desfaz o último corte: devolve os passos da sessão atual para o fluxo arquivado mais recente."""
+    estado = _carregar_estado_historico(projeto_dir)
+    arquivados = estado.get("arquivados") or []
+    if not arquivados:
+        return False, "Não há fluxo anterior no histórico para mesclar."
+    anterior = arquivados.pop(0)
+    ativa_atual = estado.get("ativa") or {}
+
+    passos_mesclados = dict(anterior.get("passos_por_agente") or {})
+    for ag_k, lista_p in (ativa_atual.get("passos_por_agente") or {}).items():
+        base = list(passos_mesclados.get(ag_k) or [])
+        hashes_base = {p.get("hash") for p in base}
+        for p in lista_p:
+            if p.get("hash") not in hashes_base:
+                base.append(p)
+                hashes_base.add(p.get("hash"))
+        passos_mesclados[ag_k] = base[-6:]
+
+    estado["ativa"] = {
+        "id": anterior.get("id") or f"flow-{int(time.time())}",
+        "titulo": anterior.get("titulo") or "Fluxo mesclado",
+        "criado_em": anterior.get("criado_em") or datetime.now().isoformat(),
+        "ultimo_prompt": ativa_atual.get("ultimo_prompt") or anterior.get("prompt") or "",
+        "ultimo_prompt_hash": ativa_atual.get("ultimo_prompt_hash") or "",
+        "passos_por_agente": passos_mesclados,
+        "ignorar_hashes": [],
+        "hashes_vistos": list(ativa_atual.get("hashes_vistos") or []),
+        "ignorar_card_ids": [],
+        "card_ids_vistos": list(ativa_atual.get("card_ids_vistos") or []),
+        "total_nos": len((anterior.get("snapshot") or {}).get("nodes") or []),
+    }
+    estado["arquivados"] = arquivados
+    _salvar_estado_historico(projeto_dir, estado)
+    return True, f"Fluxo mesclado de volta em '{estado['ativa']['titulo']}'."
 
 
 def construir_fluxo(projeto_dir: Path, dados_painel: dict = None, board: dict = None, logs: list = None, telas: dict = None, session_id: str = "live"):
@@ -570,48 +608,49 @@ def construir_fluxo(projeto_dir: Path, dados_painel: dict = None, board: dict = 
             "id": f"flow-{int(time.time())}",
             "titulo": board.get("titulo") or projeto_dir.name,
             "criado_em": datetime.now().isoformat(),
-            "board_titulo": board.get("titulo") or "",
             "ultimo_prompt": "",
+            "ultimo_prompt_hash": "",
             "passos_por_agente": {},
             "ignorar_hashes": [],
             "hashes_vistos": [],
+            "ignorar_card_ids": [],
+            "card_ids_vistos": [],
             "total_nos": 0,
         }
         estado_hist["ativa"] = ativa
 
-    # Detecta mudança de sprint (título do board) ou novo prompt desconexo na Minerva -> auto-arquiva e abre nova branch!
-    titulo_board_atual = (board.get("titulo") or "").strip()
-    task_ids_atuais = {str(c.get("id") or "") for c in (board.get("cartoes") or []) if c.get("id")}
+    # Captura a última interação do usuário no terminal da Minerva (`> ...`)
     tela_minerva = ""
     for k_t, v_t in telas.items():
         if _normalizar_nome_agente(k_t) == "minerva":
             tela_minerva = v_t or ""
             break
     prompt_minerva = _extrair_ultimo_prompt_usuario(tela_minerva)
+    prompt_hash = _hash_curto(prompt_minerva) if prompt_minerva else ""
 
-    mudou_sprint = bool(ativa.get("board_titulo") and titulo_board_atual and ativa["board_titulo"] != titulo_board_atual)
-    novo_assunto = bool(
-        prompt_minerva
-        and ativa.get("ultimo_prompt")
-        and not _eh_continuacao_prompt(prompt_minerva, ativa["ultimo_prompt"], task_ids_atuais)
-    )
-    if mudou_sprint or novo_assunto:
+    # Sempre que chega uma NOVA interação substantiva do usuário no terminal (e o fluxo atual já tinha conteúdo),
+    # arquiva o fluxo anterior no histórico (com watermark) e abre um fluxo novo limpo!
+    prompt_mudou = bool(prompt_hash and prompt_hash != ativa.get("ultimo_prompt_hash"))
+    ja_tem_conteudo = (ativa.get("total_nos") or 0) >= 3 or bool(ativa.get("ultimo_prompt_hash"))
+    if prompt_mudou and ja_tem_conteudo and not _eh_followup_curto(prompt_minerva):
+        card_ids_atuais = [str(c.get("id")) for c in (board.get("cartoes") or []) if c.get("id")]
         ativa = arquivar_e_iniciar_novo_fluxo(
             projeto_dir,
-            titulo_novo=titulo_board_atual if mudou_sprint else prompt_minerva,
+            titulo_novo=prompt_minerva,
             snapshot_atual=ativa.get("ultimo_snapshot"),
             prompt_gatilho=prompt_minerva,
+            card_ids_vistos=card_ids_atuais,
         )
         estado_hist = _carregar_estado_historico(projeto_dir)
 
-    if titulo_board_atual:
-        ativa["board_titulo"] = titulo_board_atual
     if prompt_minerva:
         ativa["ultimo_prompt"] = prompt_minerva
+        ativa["ultimo_prompt_hash"] = prompt_hash
     if not ativa.get("titulo") or ativa["titulo"] == "Novo Fluxo":
-        ativa["titulo"] = (prompt_minerva or titulo_board_atual or projeto_dir.name)[:90]
+        ativa["titulo"] = (prompt_minerva or board.get("titulo") or projeto_dir.name)[:90]
 
     ignorar_hashes = set(ativa.get("ignorar_hashes") or [])
+    ignorar_card_ids = set(ativa.get("ignorar_card_ids") or [])
     passos_memoria = ativa.get("passos_por_agente") or {}
     hashes_atuais = set(ativa.get("hashes_vistos") or [])
 
@@ -630,7 +669,9 @@ def construir_fluxo(projeto_dir: Path, dados_painel: dict = None, board: dict = 
                 copia = dict(pr_ag)
                 copia.setdefault("autor", ag.get("nome") or "")
                 prs.append(copia)
-    cartoes = board.get("cartoes") or []
+    cartoes_brutos = board.get("cartoes") or []
+    cartoes = [c for c in cartoes_brutos if str(c.get("id") or "") not in ignorar_card_ids]
+    card_ids_desta_sessao = [str(c.get("id")) for c in cartoes if c.get("id")]
 
     # Índice de agentes por chave normalizada
     mapa_agentes = {}
@@ -709,15 +750,14 @@ def construir_fluxo(projeto_dir: Path, dados_painel: dict = None, board: dict = 
 
     # 1. Nó Raiz — Demanda (Start point)
     spec_info = _ler_resumo_spec(projeto_dir)
-    titulo_board = board.get("titulo") or projeto_dir.name
+    titulo_board = ativa.get("titulo") or board.get("titulo") or projeto_dir.name
     total_cards = len(cartoes)
     concluidos_cards = sum(1 for c in cartoes if _status_coluna_kanban(c.get("colunaId")) == "completed")
     status_start = "completed" if (total_cards > 0 and concluidos_cards == total_cards) else "in_progress"
 
     resumo_start = (
-        spec_info["resumo"]
-        if spec_info
-        else f"Orquestração ativa em {projeto_dir.name} · {concluidos_cards}/{total_cards} tasks concluídas."
+        ativa.get("ultimo_prompt")
+        or (spec_info["resumo"] if spec_info else f"Orquestração ativa em {projeto_dir.name} · {concluidos_cards}/{total_cards} tasks concluídas.")
     )
     add_node({
         "id": "start-demand",
@@ -1157,9 +1197,10 @@ def construir_fluxo(projeto_dir: Path, dados_painel: dict = None, board: dict = 
         },
     }
 
-    # Persiste estado da sessão ativa (memória de passos + snapshot para auto-arquivo)
+    # Persiste estado da sessão ativa (memória de passos + watermark + snapshot para auto-arquivo)
     ativa["passos_por_agente"] = passos_memoria
     ativa["hashes_vistos"] = list(hashes_atuais)[-200:]
+    ativa["card_ids_vistos"] = list(set(ativa.get("card_ids_vistos") or []) | set(card_ids_desta_sessao))[-120:]
     ativa["total_nos"] = len(nodes)
     ativa["ultimo_snapshot"] = {
         "workspace": resultado["workspace"],

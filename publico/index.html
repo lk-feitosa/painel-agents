@@ -761,6 +761,7 @@
         <option value="live">● Ao vivo</option>
       </select>
       <button class="fluxo-mini-btn destaque" type="button" onclick="iniciarNovoFluxo()" title="Arquivar o fluxo atual no histórico e iniciar um novo">+ Novo Fluxo</button>
+      <button class="fluxo-mini-btn" type="button" onclick="mesclarFluxoAnterior()" title="Desfazer corte e mesclar de volta no fluxo anterior">↩ Mesclar</button>
       <button class="fluxo-mini-btn" type="button" onclick="reorganizarFluxo()" title="Restaurar layout automático">Reorganizar</button>
       <button class="fluxo-mini-btn" id="btn-fluxo-atualizar" type="button" onclick="recarregarGrafo()" title="Forçar leitura dos terminais e atualizar fluxo agora">Atualizar</button>
     </div>
@@ -2139,6 +2140,23 @@ window.filtrarStatusFluxo = function (status, btn) {
   document.querySelectorAll("#view-grafo .filtro-chip[data-status]").forEach(function (b) { b.classList.remove("ativo"); });
   if (btn) btn.classList.add("ativo");
   desenharFluxo();
+};
+
+window.mesclarFluxoAnterior = function () {
+  fetch("/api/flow/merge", { method: "POST" })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      if (res.ok) {
+        estadoGrafo.sessionId = "live";
+        estadoGrafo.posicoesManuais = {};
+        estadoGrafo.jaAjustou = false;
+        fecharDetalheFluxo();
+        carregarERenderizarGrafo(true);
+      } else {
+        alert(res.mensagem || res.erro || "Não há fluxo anterior para mesclar.");
+      }
+    })
+    .catch(function (err) { alert("Erro na conexão: " + err.message); });
 };
 
 window.reorganizarFluxo = function () {
