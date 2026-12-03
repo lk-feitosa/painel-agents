@@ -171,19 +171,21 @@ def registrar_evento_fluxo(projeto_dir: Path, payload: dict):
 
 RE_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 RE_THOUGHT = re.compile(r"^[○●•]\s*Thought(?:\s+for\s+([0-9.]+[smh]))?\s*(?:\((.+?)\))?", re.IGNORECASE)
-RE_TOOL_AGY = re.compile(r"^[●○⏺]\s*(Ran|Edited|Explored|Scheduled|Read|Wrote|Created|Updated|Checked)\b(.*)$", re.IGNORECASE)
+RE_TOOL_AGY = re.compile(r"^[●○⏺]\s*(Ran|Running|Edited|Editing|Explored|Exploring|Scheduled|Scheduling|Read|Reading|Wrote|Writing|Created|Updated|Checked|Searching)\b(.*)$", re.IGNORECASE)
 RE_EXITED_ERR = re.compile(r"^[•●○]\s*Exited\s*\(status\s+([1-9]\d*)\)\s*(.*)$", re.IGNORECASE)
-RE_WORKING = re.compile(r"^[•●○⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]\s*(Working|Thinking|Running command\.\.\.)\s*(.*)$", re.IGNORECASE)
+RE_WORKING = re.compile(r"^[•●○⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]\s*(Working|Thinking|Running command\.\.\.|Scheduling\.\.\.)\s*(.*)$", re.IGNORECASE)
 RE_TASK_ID = re.compile(r"\b([A-Z]{2,5}-\d{1,4})\b")
 RE_MAESTRI_ASK = re.compile(r'maestri\s+(?:ask|recruit|check)\s+"?([A-Za-z0-9_\- &]+?)"?(?:\s|$)', re.IGNORECASE)
+RE_SUFIXO_UI = re.compile(r"\s*\(ctrl\+[ot]\s+to\s+expand\)\s*$", re.IGNORECASE)
 RE_RUIDO_TELA = re.compile(
-    r"(?:^[─━═]{8,}|^>\s*$|^›\s*Ask\s|^←\s*for\s+agents|^└\s*Tip:|5h\s+[▰▱█░]|monthly limit.*resets|Update available:|See full release notes|https://github\.com/openai/codex|ctrl\+[ot]\s+to\s+expand|^❯\s*$)",
+    r"(?:^[─━═]{8,}|^>\s*$|^›\s*Ask\s|^←\s*for\s+agents|^└\s*Tip:|5h\s+[▰▱█░]|monthly limit.*resets|Update available:|See full release notes|https://github\.com/openai/codex|^❯\s*$)",
     re.IGNORECASE,
 )
 
 
 def _limpar_linha_tela(linha: str) -> str:
     txt = RE_ANSI.sub("", linha or "").strip()
+    txt = RE_SUFIXO_UI.sub("", txt).strip()
     txt = re.sub(r"\s+", " ", txt)
     return txt
 
@@ -289,7 +291,7 @@ def _extrair_passos_terminal(nome_agente: str, texto_tela: str, ag_info: dict = 
                     prioridade="P7",
                     alvo_delegado=_normalizar_nome_agente(alvo),
                 )
-            elif "scheduled" in verbo.lower():
+            elif verbo.lower().startswith("schedul"):
                 empurrar(
                     "tip",
                     "Monitoramento agendado",
