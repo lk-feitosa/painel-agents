@@ -511,6 +511,14 @@
     transition: background 120ms, color 120ms;
   }
   .fluxo-mini-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
+  .fluxo-mini-btn.destaque { background: rgba(56,189,248,0.16); color: #7dd3fc; }
+  .fluxo-mini-btn.destaque:hover { background: rgba(56,189,248,0.28); color: #fff; }
+  .fluxo-sessao-select {
+    background: #14141a; border: 1px solid rgba(255,255,255,0.12); color: #e4e4e7;
+    font-size: 11px; font-family: inherit; border-radius: 6px; padding: 3px 8px;
+    max-width: 220px; outline: none; cursor: pointer;
+  }
+  .fluxo-sessao-select:hover { border-color: rgba(255,255,255,0.25); }
 
   /* Controles de zoom (inferior esquerdo) */
   .fluxo-zoom-ctrl {
@@ -730,8 +738,12 @@
       <div class="fluxo-legenda-row" id="fluxo-legenda-arestas" style="padding-top:4px; border-top:1px solid rgba(255,255,255,0.07);"></div>
     </div>
 
-    <!-- Ações discretas (Topo Direito) -->
+    <!-- Histórico / Branch de Fluxos + Ações discretas (Topo Direito) -->
     <div class="fluxo-top-actions">
+      <select class="fluxo-sessao-select" id="fluxo-select-sessao" onchange="trocarSessaoFluxo(this.value)" title="Alternar entre o fluxo ao vivo e fluxos arquivados">
+        <option value="live">● Ao vivo</option>
+      </select>
+      <button class="fluxo-mini-btn destaque" type="button" onclick="iniciarNovoFluxo()" title="Arquivar o fluxo atual no histórico e iniciar um novo">+ Novo Fluxo</button>
       <button class="fluxo-mini-btn" type="button" onclick="reorganizarFluxo()" title="Restaurar layout automático">Reorganizar</button>
       <button class="fluxo-mini-btn" type="button" onclick="recarregarGrafo()" title="Atualizar fluxo agora">Atualizar</button>
     </div>
@@ -1662,6 +1674,7 @@ window.alternarAbaPainel = function (aba) {
 /* ---------- Fluxo de Execução (Explore Chain — Estilo ARTEX) ---------- */
 var estadoGrafo = {
   dados: null,
+  sessionId: "live",
   filtroStatus: "todos",
   filtroTipo: "todos",
   nodeSel: null,
@@ -1669,6 +1682,7 @@ var estadoGrafo = {
   panX: 36,
   panY: 72,
   posicoes: {},
+  posicoesManuais: {},
   jaAjustou: false,
   isDragging: false,
   dragNodeId: null,
@@ -1706,7 +1720,8 @@ function hexParaRgba(hex, alpha) {
 }
 
 window.carregarERenderizarGrafo = function (forcar) {
-  fetch("/api/flow?t=" + Date.now())
+  var sid = estadoGrafo.sessionId || "live";
+  fetch("/api/flow?session=" + encodeURIComponent(sid) + "&t=" + Date.now())
     .then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
@@ -1723,12 +1738,31 @@ window.carregarERenderizarGrafo = function (forcar) {
         el("badge-grafo-count").textContent = String(nodes.length);
       }
 
-      // Inicializa posições apenas para nós novos (mantendo arrastos manuais)
+      // Atualiza seletor de histórico / branches de fluxo
+      var sel = el("fluxo-select-sessao");
+      if (sel && Array.isArray(dados.sessions)) {
+        var opts = dados.sessions.map(function (s, idx) {
+          var prefixo = s.ativo ? "● Ao vivo · " : ("#" + (dados.sessions.length - idx) + " · ");
+          var hora = "";
+          if (!s.ativo && s.arquivado_em) {
+            try { hora = " (" + new Date(s.arquivado_em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + ")"; } catch (e) {}
+          }
+          var txt = prefixo + (s.titulo || s.id) + hora + " [" + (s.total_nos || 0) + "]";
+          return '<option value="' + esc(s.id) + '"' + (s.id === sid ? " selected" : "") + '>' + esc(txt) + '</option>';
+        }).join("");
+        sel.innerHTML = opts;
+      }
+
+      // Aplica sempre o layout limpo do servidor (sem sobreposição), preservando apenas nós arrastados manualmente
+      var novasPos = {};
       nodes.forEach(function (n) {
-        if (!estadoGrafo.posicoes[n.id]) {
-          estadoGrafo.posicoes[n.id] = { x: n.x || 48, y: n.y || 72 };
+        if (estadoGrafo.posicoesManuais[n.id]) {
+          novasPos[n.id] = estadoGrafo.posicoesManuais[n.id];
+        } else {
+          novasPos[n.id] = { x: n.x || 48, y: n.y || 72 };
         }
       });
+      estadoGrafo.posicoes = novasPos;
 
       renderizarLegendaFluxo();
       desenharFluxo();
@@ -1753,6 +1787,37 @@ window.carregarERenderizarGrafo = function (forcar) {
         el("fluxo-empty-msg").textContent = "Endpoint /api/flow indisponível (" + err.message + "). Reinicie o painel.py para carregar o novo motor de fluxo.";
       }
     });
+};
+
+window.trocarSessaoFluxo = function (sessionId) {
+  estadoGrafo.sessionId = sessionId || "live";
+  estadoGrafo.posicoesManuais = {};
+  estadoGrafo.jaAjustou = false;
+  fecharDetalheFluxo();
+  carregarERenderizarGrafo(true);
+};
+
+window.iniciarNovoFluxo = function () {
+  var titulo = prompt("Nome da nova branch / demanda de fluxo (deixe vazio para automático):", "");
+  if (titulo === null) return;
+  fetch("/api/flow/new", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ titulo: titulo.trim() })
+  })
+  .then(function (r) { return r.json(); })
+  .then(function (res) {
+    if (res.ok) {
+      estadoGrafo.sessionId = "live";
+      estadoGrafo.posicoesManuais = {};
+      estadoGrafo.jaAjustou = false;
+      fecharDetalheFluxo();
+      carregarERenderizarGrafo(true);
+    } else {
+      alert("Erro ao criar novo fluxo: " + (res.erro || "desconhecido"));
+    }
+  })
+  .catch(function (err) { alert("Erro na conexão: " + err.message); });
 };
 
 function renderizarLegendaFluxo() {
@@ -2040,6 +2105,7 @@ window.filtrarStatusFluxo = function (status, btn) {
 };
 
 window.reorganizarFluxo = function () {
+  estadoGrafo.posicoesManuais = {};
   estadoGrafo.posicoes = {};
   if (estadoGrafo.dados && estadoGrafo.dados.nodes) {
     estadoGrafo.dados.nodes.forEach(function (n) {
@@ -2211,6 +2277,7 @@ setTimeout(function () {
         }
         pt.x += ev.movementX / estadoGrafo.zoom;
         pt.y += ev.movementY / estadoGrafo.zoom;
+        estadoGrafo.posicoesManuais[estadoGrafo.dragNodeId] = { x: pt.x, y: pt.y };
         desenharFluxo();
       }
     } else if (estadoGrafo.isPanning) {

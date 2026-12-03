@@ -2517,6 +2517,10 @@ class HandlerEstatico(http.server.SimpleHTTPRequestHandler):
             return
 
         if self.path.startswith("/api/flow") or self.path.startswith("/api/graph"):
+            import urllib.parse
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            session_id = (qs.get("session") or ["live"])[0]
             proj = localizar_projeto_ativo()
             pasta_saida = ESTADO_GLOBAL.get("pasta_saida") or (RAIZ / "publico")
             dados_painel = {}
@@ -2529,7 +2533,7 @@ class HandlerEstatico(http.server.SimpleHTTPRequestHandler):
             board = obter_ou_criar_board(proj)
             logs = carregar_logs(proj)
             telas = ESTADO_GLOBAL.get("ultimas_telas") or {}
-            dados_fluxo = fluxo.construir_fluxo(proj, dados_painel=dados_painel, board=board, logs=logs, telas=telas)
+            dados_fluxo = fluxo.construir_fluxo(proj, dados_painel=dados_painel, board=board, logs=logs, telas=telas, session_id=session_id)
             corpo = json.dumps(dados_fluxo, ensure_ascii=False, indent=2).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -2644,6 +2648,31 @@ class HandlerEstatico(http.server.SimpleHTTPRequestHandler):
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.end_headers()
                 self.wfile.write(json.dumps({"ok": True, "log": ev}, ensure_ascii=False).encode("utf-8"))
+            except Exception as e:
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "erro": str(e)}).encode("utf-8"))
+            return
+
+        if self.path.startswith("/api/flow/new"):
+            try:
+                tamanho = int(self.headers.get("Content-Length", 0))
+                payload = json.loads(self.rfile.read(tamanho).decode("utf-8")) if tamanho > 0 else {}
+                proj = localizar_projeto_ativo()
+                titulo = str(payload.get("titulo") or "").strip()
+                nova = fluxo.arquivar_e_iniciar_novo_fluxo(proj, titulo_novo=titulo)
+                registrar_log(
+                    proj,
+                    autor="Lukas",
+                    acao=f"Novo fluxo iniciado: {nova.get('titulo')}",
+                    detalhe="Fluxo anterior arquivado automaticamente no histórico",
+                    tipo="info",
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": True, "session": nova}, ensure_ascii=False).encode("utf-8"))
             except Exception as e:
                 self.send_response(500)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
