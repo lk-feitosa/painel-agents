@@ -566,6 +566,22 @@
   .fluxo-card.em-progresso {
     animation: fluxoPulseBorder 2.4s ease-in-out infinite;
   }
+  .fluxo-card.novo-evento {
+    animation: fluxoFlashNovo 2.2s ease-out 1;
+  }
+  @keyframes fluxoFlashNovo {
+    0% { box-shadow: 0 0 0 4px rgba(56,189,248,0.65), 0 10px 30px rgba(56,189,248,0.28); transform: scale(1.02); }
+    100% { box-shadow: 0 6px 22px rgba(0,0,0,0.45), 0 0 0 0 rgba(56,189,248,0); transform: scale(1); }
+  }
+  .fluxo-sync-badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 10.5px; color: #86efac; padding: 0 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .fluxo-sync-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: #22c55e;
+    box-shadow: 0 0 6px rgba(34,197,94,0.8);
+  }
   @keyframes fluxoPulseBorder {
     0%, 100% { box-shadow: 0 6px 22px rgba(0,0,0,0.45), 0 0 0 0 rgba(56,189,248,0.0); }
     50% { box-shadow: 0 6px 24px rgba(0,0,0,0.55), 0 0 0 3px rgba(56,189,248,0.20); }
@@ -740,12 +756,13 @@
 
     <!-- Histórico / Branch de Fluxos + Ações discretas (Topo Direito) -->
     <div class="fluxo-top-actions">
+      <span class="fluxo-sync-badge" id="fluxo-sync-badge" title="Última sincronização ao vivo"><span class="fluxo-sync-dot"></span><span id="fluxo-sync-hora">--:--:--</span></span>
       <select class="fluxo-sessao-select" id="fluxo-select-sessao" onchange="trocarSessaoFluxo(this.value)" title="Alternar entre o fluxo ao vivo e fluxos arquivados">
         <option value="live">● Ao vivo</option>
       </select>
       <button class="fluxo-mini-btn destaque" type="button" onclick="iniciarNovoFluxo()" title="Arquivar o fluxo atual no histórico e iniciar um novo">+ Novo Fluxo</button>
       <button class="fluxo-mini-btn" type="button" onclick="reorganizarFluxo()" title="Restaurar layout automático">Reorganizar</button>
-      <button class="fluxo-mini-btn" type="button" onclick="recarregarGrafo()" title="Atualizar fluxo agora">Atualizar</button>
+      <button class="fluxo-mini-btn" id="btn-fluxo-atualizar" type="button" onclick="recarregarGrafo()" title="Forçar leitura dos terminais e atualizar fluxo agora">Atualizar</button>
     </div>
 
     <!-- Stage Pan/Zoom -->
@@ -1683,6 +1700,8 @@ var estadoGrafo = {
   panY: 72,
   posicoes: {},
   posicoesManuais: {},
+  assinaturasNos: {},
+  nosRecentes: {},
   jaAjustou: false,
   isDragging: false,
   dragNodeId: null,
@@ -1737,6 +1756,23 @@ window.carregarERenderizarGrafo = function (forcar) {
       if (el("badge-grafo-count")) {
         el("badge-grafo-count").textContent = String(nodes.length);
       }
+      if (el("fluxo-sync-hora")) {
+        var dtSync = dados.atualizadoEm ? new Date(dados.atualizadoEm) : new Date();
+        el("fluxo-sync-hora").textContent = dtSync.toLocaleTimeString("pt-BR");
+      }
+
+      // Detecta nós novos ou que mudaram de status/resumo para destacar visualmente
+      var temBaseAnterior = Object.keys(estadoGrafo.assinaturasNos).length > 0;
+      var novasAssinaturas = {};
+      var agoraMs = Date.now();
+      nodes.forEach(function (n) {
+        var ass = (n.status || "") + "|" + (n.summary || "").slice(0, 60);
+        novasAssinaturas[n.id] = ass;
+        if (temBaseAnterior && estadoGrafo.assinaturasNos[n.id] !== ass) {
+          estadoGrafo.nosRecentes[n.id] = agoraMs;
+        }
+      });
+      estadoGrafo.assinaturasNos = novasAssinaturas;
 
       // Atualiza seletor de histórico / branches de fluxo
       var sel = el("fluxo-select-sessao");
@@ -1940,6 +1976,7 @@ function desenharFluxo() {
   visiveis.forEach(function (n) {
     var p = estadoGrafo.posicoes[n.id] || { x: n.x || 48, y: n.y || 72 };
     var isSel = estadoGrafo.nodeSel && estadoGrafo.nodeSel.id === n.id;
+    var isNovo = estadoGrafo.nosRecentes[n.id] && (Date.now() - estadoGrafo.nosRecentes[n.id] < 2600);
     var borderAlpha = isSel ? 0.95 : (n.status === "in_progress" ? 0.72 : 0.42);
     var bgTint = hexParaRgba(n.cor, 0.05);
     var prioCls = n.priority === "P7" || n.priority === "P6" ? " media" : (n.priority === "P4" ? " baixa" : "");
@@ -1947,7 +1984,7 @@ function desenharFluxo() {
     var icoSvg = FLUXO_ICONES[n.icone] || "";
 
     nodesHtml +=
-      '<div class="fluxo-card' + (isSel ? " selecionado" : "") + (n.status === "in_progress" ? " em-progresso" : "") + '" ' +
+      '<div class="fluxo-card' + (isSel ? " selecionado" : "") + (n.status === "in_progress" ? " em-progresso" : "") + (isNovo ? " novo-evento" : "") + '" ' +
            'data-id="' + esc(n.id) + '" ' +
            'style="left:' + p.x + 'px; top:' + p.y + 'px; border-color:' + hexParaRgba(n.cor, borderAlpha) + '; background: linear-gradient(180deg, ' + bgTint + ' 0%, #121217 38%);" ' +
            'onmousedown="iniciarArrastoNo(event, \'' + esc(n.id) + '\')" ' +
@@ -2153,7 +2190,14 @@ window.zoomGrafo = function (fator) {
 };
 
 window.recarregarGrafo = function () {
-  carregarERenderizarGrafo(true);
+  var btn = el("btn-fluxo-atualizar");
+  if (btn) { btn.textContent = "Atualizando…"; btn.disabled = true; }
+  fetch("/refresh", { method: "POST" })
+    .catch(function () {})
+    .finally(function () {
+      carregarERenderizarGrafo(true);
+      if (btn) { btn.textContent = "Atualizar"; btn.disabled = false; }
+    });
 };
 
 window.registrarPassoFluxo = function () {
