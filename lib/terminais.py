@@ -107,11 +107,28 @@ MAPA_AGENT_TYPE = {
 }
 
 
-def inspecionar_workspace_maestri():
-    """Lê ~/.maestri/app-state.json e o workspace.json ativo para descobrir terminais reais e conexões (ropes)."""
+def inspecionar_workspace_maestri(projeto_dir=None):
+    """Lê ~/.maestri/app-state.json e o workspace.json correspondente ao projeto ativo."""
+    vazio = {"terminais": [], "peers_por_nome": {}, "hub_id": None, "em_maestri": False}
+    proj_resolved = None
+    if projeto_dir:
+        try:
+            p_dir = Path(projeto_dir).resolve()
+            proj_resolved = str(p_dir).lower()
+            rt_file = p_dir / ".agents" / "runtime.json"
+            if rt_file.is_file() and not os.environ.get("MAESTRI_PIPE"):
+                try:
+                    rt = json.loads(rt_file.read_text(encoding="utf-8", errors="ignore"))
+                    if rt.get("host") and rt.get("host") != "maestri":
+                        return vazio
+                except Exception:
+                    pass
+        except Exception:
+            proj_resolved = None
+
     maestri_dir = Path(os.environ.get("MAESTRI_DATA_DIR") or (Path.home() / ".maestri"))
     ws_id = os.environ.get("MAESTRI_WORKSPACE_ID")
-    if not ws_id:
+    if not ws_id and not proj_resolved:
         app_state = maestri_dir / "app-state.json"
         if app_state.exists():
             try:
@@ -121,11 +138,28 @@ def inspecionar_workspace_maestri():
                 pass
 
     ws_file = None
-    if ws_id:
+    if proj_resolved and (maestri_dir / "workspaces").is_dir():
+        try:
+            for cand in sorted(
+                (maestri_dir / "workspaces").glob("*/workspace.json"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            ):
+                try:
+                    pl = (json.loads(cand.read_text(encoding="utf-8", errors="ignore")).get("payload") or {})
+                    wd = str(pl.get("workingDirectory") or "").strip()
+                    if wd and str(Path(wd).resolve()).lower() == proj_resolved:
+                        ws_file = cand
+                        break
+                except Exception:
+                    continue
+        except Exception:
+            pass
+    elif ws_id:
         candidato = maestri_dir / "workspaces" / ws_id / "workspace.json"
         if candidato.exists():
             ws_file = candidato
-    if not ws_file:
+    if not ws_file and not proj_resolved:
         try:
             arquivos = sorted(
                 (maestri_dir / "workspaces").glob("*/workspace.json"),
@@ -138,7 +172,7 @@ def inspecionar_workspace_maestri():
             pass
 
     if not ws_file or not ws_file.exists():
-        return {"terminais": [], "peers_por_nome": {}, "hub_id": None}
+        return vazio
 
     try:
         payload = (json.loads(ws_file.read_text(encoding="utf-8")).get("payload") or {})
@@ -195,6 +229,7 @@ def inspecionar_workspace_maestri():
         "terminais": terminais_lista,
         "peers_por_nome": peers_por_nome,
         "hub_id": hub_id,
+        "em_maestri": True,
     }
 
 
@@ -283,9 +318,9 @@ class MaestriTerminais:
         except (OSError, subprocess.TimeoutExpired):
             return False
 
-    def listar_agentes_detalhado(self):
+    def listar_agentes_detalhado(self, projeto_dir=None):
         """Retorna lista de dicts {'nome', 'ferramenta', 'terminal'} do workspace ativo do Maestri."""
-        ws = inspecionar_workspace_maestri()
+        ws = inspecionar_workspace_maestri(projeto_dir)
         if ws["terminais"]:
             return [
                 {
@@ -295,13 +330,17 @@ class MaestriTerminais:
                 }
                 for t in ws["terminais"]
             ]
-        return [{"nome": n, "ferramenta": "auto", "terminal": n} for n in self.listar_agentes()]
+        if projeto_dir and not ws.get("em_maestri") and not os.environ.get("MAESTRI_PIPE"):
+            return []
+        return [{"nome": n, "ferramenta": "auto", "terminal": n} for n in self.listar_agentes(projeto_dir)]
 
-    def listar_agentes(self):
+    def listar_agentes(self, projeto_dir=None):
         """Descobre dinamicamente todos os agentes conectados ao workspace atual."""
-        ws = inspecionar_workspace_maestri()
+        ws = inspecionar_workspace_maestri(projeto_dir)
         if ws["terminais"]:
             return [t["nome"] for t in ws["terminais"]]
+        if projeto_dir and not ws.get("em_maestri") and not os.environ.get("MAESTRI_PIPE"):
+            return []
 
         p_stdout = ""
         if os.environ.get("MAESTRI_PIPE") or resolver_socket_maestri():

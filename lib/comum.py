@@ -86,7 +86,7 @@ def slug(nome):
     return re.sub(r"[^a-z0-9]+", "-", sem_acento(nome).lower()).strip("-")
 
 
-def carregar_mapa(caminho=None):
+def carregar_mapa(caminho=None, projeto_dir=None):
     """O mapa dos agentes (agentes.json), ou descoberto dinamicamente pelo Maestri."""
     # 1. Se foi passado caminho explícito ou existe agentes.json
     if caminho is not None and Path(caminho).exists():
@@ -108,10 +108,16 @@ def carregar_mapa(caminho=None):
         from terminais import obter_terminais
         t = obter_terminais()
         if hasattr(t, "listar_agentes_detalhado"):
-            agentes = t.listar_agentes_detalhado()
+            try:
+                agentes = t.listar_agentes_detalhado(projeto_dir=projeto_dir)
+            except TypeError:
+                agentes = t.listar_agentes_detalhado()
             if agentes:
                 return {"agentes": agentes}
-        nomes = t.listar_agentes()
+        try:
+            nomes = t.listar_agentes(projeto_dir=projeto_dir)
+        except TypeError:
+            nomes = t.listar_agentes()
         if nomes:
             agentes = [{"nome": n, "ferramenta": "auto", "terminal": n} for n in nomes]
             return {"agentes": agentes}
