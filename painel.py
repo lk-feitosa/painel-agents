@@ -842,7 +842,7 @@ def _ler_runtime_projeto(projeto_dir: Path) -> dict:
     return {}
 
 
-def descobrir_contas_local(leituras, agora_epoch, em_maestri: bool = True):
+def descobrir_contas_local(leituras, agora_epoch, em_maestri: bool = True, host_id: str = "maestri"):
     """Descobre contas conectadas no ambiente (Antigravity, Codex e Claude Code) e monta dados['contas']."""
     home = Path.home()
     lista_contas = []
@@ -1105,8 +1105,8 @@ def descobrir_contas_local(leituras, agora_epoch, em_maestri: bool = True):
             "barras": barras_geral_agy,
         })
 
-    # 2. OpenAI Codex CLI
-    codex_desativado = _provedor_desativado_no_maestri(home, "codex")
+    # 2. OpenAI Codex CLI (oculta automaticamente em modo nativo Antigravity App se não houver terminal Codex)
+    codex_desativado = _provedor_desativado_no_maestri(home, "codex") or (not em_maestri and host_id == "antigravity-app")
     codex_dir = home / ".codex"
     codex_auth = codex_dir / "auth.json"
     codex_email = None
@@ -1284,8 +1284,8 @@ def descobrir_contas_local(leituras, agora_epoch, em_maestri: bool = True):
             "barras": barras_geral_codex,
         })
 
-    # 3. Claude Code CLI (só exibe se a conta estiver realmente autenticada COM plano/cota ativa ou terminal ativo)
-    claude_desativado = _provedor_desativado_no_maestri(home, "claude")
+    # 3. Claude Code CLI (só exibe se autenticado e aplicável ao host ativo)
+    claude_desativado = _provedor_desativado_no_maestri(home, "claude") or (not em_maestri and host_id == "antigravity-app")
     claude_cfg = home / ".claude.json"
     claude_cred = home / ".claude" / ".credentials.json"
     agentes_claude = [a["nome"] for a in leituras if a.get("ferramenta") == "claude"]
@@ -1665,8 +1665,10 @@ def sincronizar_kanban_e_missoes(projeto_dir, leituras, quadro, agora_iso):
             quadro.setdefault("pendencias", []).append(pa)
 
 
-def descobrir_ecossistema_projeto(projeto_dir, contas_info):
+def descobrir_ecossistema_projeto(projeto_dir, contas_info, em_maestri: bool = True, runtime_proj: dict | None = None):
     """Mapeia Portas Ativas, Skills, MCPs e Sugestão Dinâmica de Modelos ativos no projeto/workspace."""
+    runtime_proj = runtime_proj or {}
+    host_id = runtime_proj.get("host") or ("maestri" if em_maestri else "ide-standalone")
     tem_ai_memory = (projeto_dir / ".ai-memory").exists() or (projeto_dir / ".ai-memory.toml").exists()
     tem_kanban = (projeto_dir / ".kanban" / "board.json").exists()
     tem_agents_gov = (projeto_dir / ".agents").exists()
@@ -1674,78 +1676,68 @@ def descobrir_ecossistema_projeto(projeto_dir, contas_info):
     porta_atual = ESTADO_GLOBAL.get("porta_ativa") or 3333
     portas_ativas = escanear_portas_ativas(porta_atual, projeto_dir)
 
-    skills = [
-        {
+    skills = []
+    if em_maestri:
+        skills.append({
             "nome": "maestri & maestri-manager",
             "categoria": "Orquestração & Canvas",
             "papel": "Minerva",
             "estado": "ativa",
             "descricao": "Gerencia terminais, notas, portais e recrutamento multi-modelo (`maestri recruit` / `preset`).",
-        },
-        {
-            "nome": "alethe (Conselho & Roteamento)",
-            "categoria": "Multi-Modelo & Cotas",
+        })
+    else:
+        skills.append({
+            "nome": "invoke_subagent / Swarm",
+            "categoria": "Orquestração Nativa IDE",
             "papel": "Minerva",
             "estado": "ativa",
-            "descricao": "Inspeciona contas e cotas restantes (Gemini, Codex, Claude) para sugerir o modelo ideal por tarefa.",
+            "descricao": f"Delegação nativa em {runtime_proj.get('host_label') or host_id} sem terminais externos.",
+        })
+
+    skills.extend([
+        {
+            "nome": "minerva & ponytail",
+            "categoria": "Governança & Diffs Mínimos",
+            "papel": "Orquestrador / Time",
+            "estado": "ativa" if tem_agents_gov else "pronta",
+            "descricao": "Gate Triplo, specs em `docs/`, Kanban isolado e código enxuto sem alterações especulativas.",
         },
         {
             "nome": "painel-agents",
             "categoria": "Telemetria & Anti-Colisão",
             "papel": "Workspace",
             "estado": "ativa",
-            "descricao": "Monitora agentes, cápsulas de cota 3D, Kanban e aloca portas livres sem conflito IPv4/IPv6 (`docs/ports.md`).",
+            "descricao": "Monitora sessões, cotas, Kanban e aloca portas livres exclusivas por projeto (`docs/ports.md`).",
         },
         {
             "nome": "api-and-interface-design & domain-modeling",
             "categoria": "Arquitetura & ADRs",
             "papel": "Minerva / Back-End",
             "estado": "ativa" if (projeto_dir / "docs" / "adr").exists() else "pronta",
-            "descricao": "Modelagem de domínio, contratos de repositórios (`docs/architecture.md`) e decisões `docs/adr/`.",
+            "descricao": "Modelagem de domínio, contratos (`docs/architecture.md`) e decisões `docs/adr/`.",
         },
         {
-            "nome": "frontend-ui-engineering",
-            "categoria": "UI/UX & Acessibilidade",
-            "papel": "Front-End Specialist",
-            "estado": "mapeada",
-            "descricao": "Construção de interfaces acessíveis (WCAG AAA, alvos ≥ 64dp/72dp, alto contraste e Jetpack Compose).",
-        },
-        {
-            "nome": "tdd-workflow & verification-loop",
-            "categoria": "Qualidade & Testes",
-            "papel": "Test & QA Specialist",
-            "estado": "mapeada",
-            "descricao": "Testes unitários de regras de negócio (PIN/Whitelist) e validação automatizada de acessibilidade.",
-        },
-        {
-            "nome": "taste-skill & awesome-design-md",
+            "nome": "unslop & emil-design-eng",
             "categoria": "Design Systems & Anti-Slop UI",
             "papel": "Front-End Specialist",
             "estado": "ativa",
-            "descricao": "Engenharia de interface nível figma.com/x.ai e catálogo de 84 design systems de ponta (Linear, Stripe, Apple, Vercel).",
+            "descricao": "Acabamento visual sem AI slop, design engineering, micro-interações e acessibilidade.",
         },
         {
-            "nome": "react-best-practices (Vercel)",
-            "categoria": "Performance & Otimização React",
-            "papel": "Front-End Specialist",
-            "estado": "ativa",
-            "descricao": "70 regras de performance, eliminação de waterfalls e otimização de bundle size mantidas pela engenharia da Vercel.",
-        },
-        {
-            "nome": "playwright-cli (Microsoft)",
-            "categoria": "Automação & Testes E2E",
+            "nome": "playwright-cli & tdd",
+            "categoria": "Qualidade & Testes E2E",
             "papel": "Test & QA Specialist",
-            "estado": "ativa",
-            "descricao": "Automação de navegador via terminal, inspeção com snapshot de elementos e suporte nativo a WebMCP.",
+            "estado": "mapeada",
+            "descricao": "Testes automatizados, Playwright E2E e validação de build/lint.",
         },
         {
-            "nome": "code-review-and-quality & security-review",
+            "nome": "code-review & security-review",
             "categoria": "Auditoria & Segurança",
             "papel": "Reviewer & Auditor",
             "estado": "mapeada",
-            "descricao": "Auditoria de permissões críticas (`CALL_PHONE`, `READ_CONTACTS`), blindagem de git e revisão de PRs.",
+            "descricao": "Auditoria crítica, segurança, conformidade com spec e revisão final.",
         },
-    ]
+    ])
 
     pasta_skills_proj = projeto_dir / ".agents" / "skills"
     if pasta_skills_proj.exists():
@@ -1754,82 +1746,110 @@ def descobrir_ecossistema_projeto(projeto_dir, contas_info):
                 skills.append({
                     "nome": sk.name,
                     "categoria": "Skill do Projeto",
-                    "papel": "Team CODES",
+                    "papel": "Time",
                     "estado": "ativa",
                     "descricao": f"Skill local detectada em .agents/skills/{sk.name}",
                 })
 
-    mcps = [
-        {
+    mcps = []
+    mcp_proj_file = projeto_dir / ".mcp.json"
+    if mcp_proj_file.is_file():
+        try:
+            mcp_doc = json.loads(mcp_proj_file.read_text(encoding="utf-8-sig", errors="ignore"))
+            for srv_name in (mcp_doc.get("mcpServers") or {}).keys():
+                detalhe = {
+                    "context-mode": "Sandbox local FTS5 para filtrar saídas verbosas e economizar contexto",
+                    "ai-memory": "Memória semântica isolada na raiz do projeto (`.ai-memory/` + SQLite)",
+                }.get(srv_name, "Servidor MCP configurado em `.mcp.json` do projeto")
+                mcps.append({
+                    "nome": srv_name,
+                    "tipo": "MCP do Projeto",
+                    "estado": "ativo",
+                    "detalhe": detalhe,
+                })
+        except Exception:
+            pass
+    if not any(m["nome"] == "ai-memory" for m in mcps):
+        mcps.append({
             "nome": "ai-memory",
             "tipo": "MCP Persistência",
             "estado": "ativo" if tem_ai_memory else "disponível",
             "detalhe": "Memória semântica isolada na raiz do projeto (`.ai-memory/` + SQLite)",
-        },
-        {
-            "nome": "kan (@kan.bn/mcp)",
-            "tipo": "MCP Gestão Ágil",
-            "estado": "ativo" if tem_kanban else "disponível",
-            "detalhe": "Quadro Kanban oficial do projeto (kan.bn / localhost:3000)",
-        },
-        {
+        })
+    if em_maestri:
+        mcps.append({
             "nome": "maestri-ipc",
             "tipo": "Barramento Canvas",
             "estado": "ativo",
             "detalhe": "Comunicação entre agentes (`ask`, `check`, `recruit`, `portal`, `note`)",
-        },
-        {
-            "nome": "agent-desktop",
-            "tipo": "MCP Computer Use",
-            "estado": "disponível",
-            "detalhe": "Automação e inspeção visual de janelas no Windows",
-        },
-        {
-            "nome": "rea (Reverse Engineer)",
-            "tipo": "MCP Engenharia Reversa",
-            "estado": "disponível",
-            "detalhe": "Inspeção estática/dinâmica de binários e pacotes Android (APK)",
-        },
-        {
-            "nome": "magicpath",
-            "tipo": "MCP Design UI",
-            "estado": "disponível",
-            "detalhe": "Prototipagem e geração de componentes visuais via MCP",
-        },
-    ]
+        })
 
-    roteamento = [
-        {
-            "terminal": "Minerva (Orquestrador)",
-            "ferramenta": "Antigravity",
-            "modelo_sugerido": "Gemini 3.8 Flash / 3.1 Pro",
-            "motivo": "Janela de contexto ampla + coordenação rápida de Kanban e memória",
-        },
-        {
-            "terminal": "Back-End Specialist",
-            "ferramenta": "Codex CLI",
-            "modelo_sugerido": "GPT-5.6-Luna (Medium/High)",
-            "motivo": "98% de cota livre · ideal para lógica de repositórios, PIN e Android SDK",
-        },
-        {
-            "terminal": "Front-End Specialist",
-            "ferramenta": "Claude Code / Antigravity",
-            "modelo_sugerido": "Claude Sonnet 4.6 / Gemini 3.1 Pro",
-            "motivo": "Excelência em Jetpack Compose, acessibilidade WCAG AAA e componentes visuais",
-        },
-        {
-            "terminal": "Test & QA Specialist",
-            "ferramenta": "Codex CLI",
-            "modelo_sugerido": "GPT-5.6-Luna",
-            "motivo": "Execução determinística de suítes de teste e verificação de edge-cases",
-        },
-        {
-            "terminal": "Reviewer & Auditor",
-            "ferramenta": "Claude Code",
-            "modelo_sugerido": "Claude Sonnet 4.6 / Opus",
-            "motivo": "100% de cota 5h livre · rigor em auditoria de segurança e code review",
-        },
-    ]
+    if em_maestri:
+        roteamento = [
+            {
+                "terminal": "Minerva (Orquestrador)",
+                "ferramenta": "Antigravity",
+                "modelo_sugerido": "Gemini Hydrogen / Argon (Tier N-1)",
+                "motivo": "Janela de contexto ampla + coordenação rápida de Kanban e memória",
+            },
+            {
+                "terminal": "Back-End Specialist",
+                "ferramenta": "Codex CLI",
+                "modelo_sugerido": "gpt-6-luna (medium)",
+                "motivo": "Ideal para lógica de APIs, banco de dados e suítes determinísticas",
+            },
+            {
+                "terminal": "Front-End Specialist",
+                "ferramenta": "Antigravity / Claude",
+                "modelo_sugerido": "Gemini Hydrogen / Claude Sonnet (Tier N-1)",
+                "motivo": "UI/UX, componentes responsivos, motion e acabamento anti-slop",
+            },
+            {
+                "terminal": "Test & QA Specialist",
+                "ferramenta": "Codex CLI",
+                "modelo_sugerido": "gpt-6-luna (medium)",
+                "motivo": "Execução de testes unitários, E2E e validação de build",
+            },
+            {
+                "terminal": "Reviewer & Auditor",
+                "ferramenta": "Antigravity / Claude",
+                "modelo_sugerido": "Claude Sonnet (Tier N-1)",
+                "motivo": "Rigor em auditoria de segurança, arquitetura e code review",
+            },
+        ]
+    else:
+        roteamento = [
+            {
+                "terminal": "Minerva (Orquestrador)",
+                "ferramenta": "Antigravity App",
+                "modelo_sugerido": "Sessão Principal (Tier N-1)",
+                "motivo": "Orquestração de spec, Kanban isolado e despacho de sub-agentes nativos",
+            },
+            {
+                "terminal": "Front-End (`agent/ui`)",
+                "ferramenta": "Sub-agente Nativo",
+                "modelo_sugerido": "inherit (Tier N-1)",
+                "motivo": "UI/UX, componentes e acabamento anti-slop na mesma conta Antigravity",
+            },
+            {
+                "terminal": "Back-End (`agent/backend`)",
+                "ferramenta": "Sub-agente Nativo",
+                "modelo_sugerido": "inherit (Tier N-1)",
+                "motivo": "APIs, regras de negócio e banco de dados via invoke_subagent",
+            },
+            {
+                "terminal": "Test & QA (`agent/tests`)",
+                "ferramenta": "Sub-agente Nativo",
+                "modelo_sugerido": "flash / inherit",
+                "motivo": "Validação de testes, lint e build com economia de cota",
+            },
+            {
+                "terminal": "Reviewer (`agent/review`)",
+                "ferramenta": "Sub-agente Nativo",
+                "modelo_sugerido": "inherit / pro (Opt-In)",
+                "motivo": "Revisão crítica de segurança, diffs e conformidade com `docs/spec.md`",
+            },
+        ]
 
     return {
         "projeto": projeto_dir.name,
@@ -2489,8 +2509,9 @@ def ciclo_coleta(terminais, pasta_saida):
         else:
             ociosos += 1
 
-    contas_info = descobrir_contas_local(leituras, agora_epoch, em_maestri=em_maestri)
-    ecossistema = descobrir_ecossistema_projeto(projeto_dir, contas_info)
+    host_id = runtime_proj.get("host") or ("maestri" if em_maestri else "ide-standalone")
+    contas_info = descobrir_contas_local(leituras, agora_epoch, em_maestri=em_maestri, host_id=host_id)
+    ecossistema = descobrir_ecossistema_projeto(projeto_dir, contas_info, em_maestri=em_maestri, runtime_proj=runtime_proj)
 
     prs = {
         "consultado": False,
