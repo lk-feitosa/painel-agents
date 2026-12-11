@@ -806,7 +806,20 @@ def _ler_cotas_reais_agy(home: Path) -> dict:
     return res
 
 
-def descobrir_contas_local(leituras, agora_epoch):
+def _ler_runtime_projeto(projeto_dir: Path) -> dict:
+    """Lê .agents/runtime.json do projeto para saber se o host é Maestri ou IDE/CLI standalone."""
+    if not projeto_dir:
+        return {}
+    rt_file = Path(projeto_dir) / ".agents" / "runtime.json"
+    if rt_file.is_file():
+        try:
+            return json.loads(rt_file.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            pass
+    return {}
+
+
+def descobrir_contas_local(leituras, agora_epoch, em_maestri: bool = True):
     """Descobre contas conectadas no ambiente (Antigravity, Codex e Claude Code) e monta dados['contas']."""
     home = Path.home()
     lista_contas = []
@@ -1232,8 +1245,8 @@ def descobrir_contas_local(leituras, agora_epoch):
             "titulo": f"Codex ({codex_plano})",
             "email": codex_email or agy_email or "conta@local",
             "plano": codex_plano,
-            "agentes": agentes_codex or ["Disponível p/ Back-End & QA"],
-            "terminais": agentes_codex or ["Pronto no Workspace"],
+            "agentes": agentes_codex or (["Disponível p/ Back-End & QA"] if em_maestri else ["CLI autenticado no PC"]),
+            "terminais": agentes_codex or (["Pronto no Workspace"] if em_maestri else ["Modo Nativo (IDE / CLI)"]),
             "modelo": "Visão Geral · Codex",
             "esforco": "",
             "resumo_geral": resumo_geral_codex,
@@ -1300,8 +1313,8 @@ def descobrir_contas_local(leituras, agora_epoch):
             "titulo": "Claude Code",
             "email": claude_email or "conta@local",
             "plano": "Claude Code",
-            "agentes": agentes_claude or ["Disponível p/ Review & UI"],
-            "terminais": agentes_claude or ["Pronto no Workspace"],
+            "agentes": agentes_claude or (["Disponível p/ Review & UI"] if em_maestri else ["CLI autenticado no PC"]),
+            "terminais": agentes_claude or (["Pronto no Workspace"] if em_maestri else ["Modo Nativo (IDE / CLI)"]),
             "modelo": claude_modelo,
             "esforco": claude_esforco,
             "situacao": "ok",
@@ -2321,12 +2334,19 @@ def ciclo_coleta(terminais, pasta_saida):
     if ESTADO_GLOBAL.get("modo_mock"):
         return gerar_dados_mock(pasta_saida, ESTADO_GLOBAL.get("porta_ativa", 3333))
 
-    mapa = comum.carregar_mapa()
+    projeto_dir = localizar_projeto_ativo()
+    runtime_proj = _ler_runtime_projeto(projeto_dir)
+    em_maestri_runtime = runtime_proj.get("host") == "maestri" or bool(os.environ.get("MAESTRI_PIPE"))
+
+    mapa = comum.carregar_mapa(projeto_dir=projeto_dir)
     agentes_cfg = mapa.get("agentes", [])
 
     if hasattr(terminais, "listar_agentes_detalhado"):
         try:
-            descobertos = terminais.listar_agentes_detalhado()
+            try:
+                descobertos = terminais.listar_agentes_detalhado(projeto_dir=projeto_dir)
+            except TypeError:
+                descobertos = terminais.listar_agentes_detalhado()
             if descobertos:
                 nomes_atuais = {a["nome"] for a in agentes_cfg}
                 for d in descobertos:
@@ -2336,7 +2356,10 @@ def ciclo_coleta(terminais, pasta_saida):
             pass
     elif hasattr(terminais, "listar_agentes"):
         try:
-            descobertos = terminais.listar_agentes()
+            try:
+                descobertos = terminais.listar_agentes(projeto_dir=projeto_dir)
+            except TypeError:
+                descobertos = terminais.listar_agentes()
             if descobertos:
                 nomes_atuais = {a["nome"] for a in agentes_cfg}
                 for d in descobertos:
@@ -2346,6 +2369,10 @@ def ciclo_coleta(terminais, pasta_saida):
                         agentes_cfg.append(d)
         except Exception:
             pass
+
+    em_maestri = em_maestri_runtime or bool(agentes_cfg)
+    if runtime_proj.get("host") and runtime_proj.get("host") != "maestri" and not os.environ.get("MAESTRI_PIPE"):
+        em_maestri = False
 
     agora_iso = comum.iso(comum.agora())
     agora_epoch = time.time()
@@ -2403,7 +2430,39 @@ def ciclo_coleta(terminais, pasta_saida):
     projeto_dir = localizar_projeto_ativo()
     sincronizar_kanban_e_missoes(projeto_dir, leituras, quadro, agora_iso)
 
-    contas_info = descobrir_contas_local(leituras, agora_epoch)
+    if not leituras and not em_maestri:
+        host_lbl = runtime_proj.get("host_label") or "Antigravity App / IDE Standalone"
+        cards_prog = []
+        kb_file = projeto_dir / ".kanban" / "board.json"
+        if kb_file.is_file():
+            try:
+                kb_doc = json.loads(kb_file.read_text(encoding="utf-8", errors="ignore"))
+                cards_prog = [c for c in (kb_doc.get("cartoes") or []) if c.get("colunaId") == "col-progresso"]
+            except Exception:
+                pass
+        reg_orq = leitor._resultado_base("agy")
+        reg_orq.update({
+            "nome": "Minerva (Orquestrador)",
+            "ferramenta_nome": host_lbl,
+            "modelo": "Sub-agentes Nativos / Swarm",
+            "leitura": "ok",
+            "estado": "trabalhando" if cards_prog else "ocioso",
+            "atividade": f"{len(cards_prog)} task(s) em andamento" if cards_prog else "Aguardando demanda no IDE (fora do Maestri)",
+            "missao": {
+                "texto": cards_prog[0].get("titulo") if cards_prog else "Orquestrando workspace via sub-agentes nativos",
+                "situacao": "trabalhando" if cards_prog else "ocioso",
+                "previsao": "Modo IDE",
+            },
+            "conta": "sessao@ide",
+            "prs": [],
+        })
+        leituras.append(reg_orq)
+        if reg_orq["estado"] == "trabalhando":
+            trabalhando += 1
+        else:
+            ociosos += 1
+
+    contas_info = descobrir_contas_local(leituras, agora_epoch, em_maestri=em_maestri)
     ecossistema = descobrir_ecossistema_projeto(projeto_dir, contas_info)
 
     prs = {
@@ -2416,11 +2475,12 @@ def ciclo_coleta(terminais, pasta_saida):
 
     logs_lista = carregar_logs(projeto_dir)
 
+    origem_label = "maestri" if em_maestri and hasattr(terminais, "cli") else (runtime_proj.get("host") or ("tmux" if not hasattr(terminais, "cli") else "ide-standalone"))
     dados = {
         "versao": "2.2.0",
         "gerado_em": agora_iso,
         "gerado_em_epoch": agora_epoch,
-        "origem": "maestri" if hasattr(terminais, "cli") else "tmux",
+        "origem": origem_label,
         "agentes": leituras,
         "quadro": quadro,
         "prs": prs,
