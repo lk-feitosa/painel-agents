@@ -173,6 +173,17 @@ def porta_realmente_livre(porta):
             return False
 
 
+def _caminhos_iguais(a, b):
+    if not a or not b:
+        return False
+    try:
+        pa = str(Path(a).resolve())
+        pb = str(Path(b).resolve())
+        return pa.lower() == pb.lower() if sys.platform == "win32" else pa == pb
+    except Exception:
+        return str(a).strip().lower() == str(b).strip().lower()
+
+
 def consultar_health_painel(porta):
     """Verifica se a porta já está rodando uma instância legítima do nosso painel-agents."""
     for host in ("127.0.0.1", "[::1]"):
@@ -188,12 +199,12 @@ def consultar_health_painel(porta):
     return None
 
 
-def achar_porta_inteligente(porta_preferida=3333, max_tentativas=30):
+def achar_porta_inteligente(porta_preferida=3333, max_tentativas=40):
     """Encontra a porta preferida se estiver 100% livre (IPv4 e IPv6) ou salta para a próxima livre."""
     for candidata in range(porta_preferida, porta_preferida + max_tentativas):
         if porta_realmente_livre(candidata):
             return candidata
-    return porta_preferida
+    return porta_preferida + max_tentativas
 
 
 def escanear_portas_ativas(porta_painel, projeto_dir):
@@ -296,15 +307,18 @@ def escanear_portas_ativas(porta_painel, projeto_dir):
                     info_pr = mapa_proc.get(pid, {"nome": f"PID {pid}", "cmd": ""})
                     nome_pr = info_pr["nome"]
                     cmd_pr = info_pr["cmd"]
+                    cmd_proj_match = str(projeto_dir).lower() in cmd_pr.lower()
+                    eh_outro_painel = ("painel.py" in cmd_pr.lower() or "kanban.py" in cmd_pr.lower()) and not cmd_proj_match
                     eh_proj = (
-                        "painel-agents" in cmd_pr.lower()
-                        or str(projeto_dir).lower() in cmd_pr.lower()
-                        or projeto_dir.name.lower() in cmd_pr.lower()
+                        cmd_proj_match
+                        or ((not eh_outro_painel) and "painel-agents" in cmd_pr.lower())
+                        or (not eh_outro_painel and projeto_dir.name.lower() in cmd_pr.lower())
                     )
                     # Nome amigável do serviço
                     if "painel.py" in cmd_pr.lower():
-                        servico = "Painel de Agentes & Kanban"
-                        eh_proj = True
+                        servico = "Painel de Agentes" if eh_proj else "Painel de Outro Projeto"
+                    elif "kanban.py" in cmd_pr.lower():
+                        servico = "Kanban Minimalista" if eh_proj else "Kanban de Outro Projeto"
                     elif "http.server" in cmd_pr.lower():
                         servico = f"Servidor HTTP Python ({nome_pr})"
                     elif "anydesk" in nome_pr.lower():
@@ -491,8 +505,18 @@ def salvar_mapa_portas_projeto(projeto_dir, porta_painel, lista_portas):
         return
 
     agora_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    porta_kanban = ESTADO_GLOBAL.get("porta_kanban")
+    pasta_maestri = projeto_dir / ".maestri"
+    ports_path = pasta_maestri / "ports.json"
+    existente = {}
+    if ports_path.exists():
+        try:
+            existente = json.loads(ports_path.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            existente = {}
+
+    porta_kanban = ESTADO_GLOBAL.get("porta_kanban") or existente.get("kanban_porta") or (existente.get("kanban") or {}).get("porta")
     payload_ports = {
+        **existente,
         "projeto": projeto_dir.name,
         "atualizado_em": agora_str,
         "painel_porta": porta_painel,
@@ -504,10 +528,9 @@ def salvar_mapa_portas_projeto(projeto_dir, porta_painel, lista_portas):
         payload_ports["kanban_url"] = f"http://localhost:{porta_kanban}/"
 
     try:
-        pasta_maestri = projeto_dir / ".maestri"
         pasta_maestri.mkdir(parents=True, exist_ok=True)
         comum.gravar_atomico(
-            pasta_maestri / "ports.json",
+            ports_path,
             json.dumps(payload_ports, ensure_ascii=False, indent=2),
         )
     except Exception:
@@ -1495,23 +1518,25 @@ def obter_ou_criar_board(projeto_dir):
 
 
 def salvar_board(projeto_dir, dados_board):
-    """Salva atomicamente o board.json no projeto ativo e sincroniza com o painel."""
+    """Salva atomicamente o board.json no projeto ativo e sincroniza com o painel isolado do projeto."""
     board_path = projeto_dir / ".kanban" / "board.json"
     board_path.parent.mkdir(parents=True, exist_ok=True)
     comum.gravar_atomico(board_path, json.dumps(dados_board, ensure_ascii=False, indent=2))
+    pasta_saida = ESTADO_GLOBAL.get("pasta_saida")
+    if pasta_saida:
+        try:
+            comum.gravar_atomico(Path(pasta_saida) / "kanban.json", json.dumps(dados_board, ensure_ascii=False, indent=2))
+        except Exception:
+            pass
     try:
-        comum.gravar_atomico(RAIZ / "publico" / "kanban.json", json.dumps(dados_board, ensure_ascii=False, indent=2))
-    except Exception:
-        pass
-    try:
-        if ESTADO_GLOBAL.get("terminais") is not None and ESTADO_GLOBAL.get("pasta_saida") is not None:
-            ciclo_coleta(ESTADO_GLOBAL["terminais"], ESTADO_GLOBAL["pasta_saida"])
+        if ESTADO_GLOBAL.get("terminais") is not None and pasta_saida is not None:
+            ciclo_coleta(ESTADO_GLOBAL["terminais"], Path(pasta_saida))
     except Exception:
         pass
 
 
 def sincronizar_kanban_e_missoes(projeto_dir, leituras, quadro, agora_iso):
-    """Sincroniza .kanban/board.json -> publico/kanban.json e injeta missões/pendências no Painel."""
+    """Sincroniza .kanban/board.json para o cache isolado do projeto e injeta missões/pendências no Painel."""
     board_path = projeto_dir / ".kanban" / "board.json"
     if not board_path.exists():
         return
@@ -1521,13 +1546,15 @@ def sincronizar_kanban_e_missoes(projeto_dir, leituras, quadro, agora_iso):
     except Exception:
         return
 
-    try:
-        comum.gravar_atomico(
-            RAIZ / "publico" / "kanban.json",
-            json.dumps(board, ensure_ascii=False, indent=2),
-        )
-    except Exception:
-        pass
+    pasta_saida = ESTADO_GLOBAL.get("pasta_saida")
+    if pasta_saida:
+        try:
+            comum.gravar_atomico(
+                Path(pasta_saida) / "kanban.json",
+                json.dumps(board, ensure_ascii=False, indent=2),
+            )
+        except Exception:
+            pass
 
     cartoes = board.get("cartoes") or []
     missoes_por_agente = {}
@@ -2549,7 +2576,21 @@ class HandlerEstatico(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        if self.path in ("/kanban", "/kanban/"):
+        caminho_url = self.path.split("?", 1)[0]
+
+        if caminho_url in ("/dados.json", "/dados.js", "/kanban.json"):
+            pasta_saida = ESTADO_GLOBAL.get("pasta_saida") or (RAIZ / "publico")
+            arq = Path(pasta_saida) / caminho_url.lstrip("/")
+            if arq.is_file():
+                corpo = arq.read_bytes()
+                ctype = "application/javascript; charset=utf-8" if caminho_url.endswith(".js") else "application/json; charset=utf-8"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.end_headers()
+                self.wfile.write(corpo)
+                return
+
+        if caminho_url in ("/kanban", "/kanban/"):
             self.path = "/kanban.html"
             return super().do_GET()
 
@@ -2879,28 +2920,31 @@ def main():
 
     projeto_dir = localizar_projeto_ativo()
 
-    # Verifica se já existe uma instância legítima do painel-agents rodando (na porta salva em .maestri/ports.json ou na args.porta)
-    portas_para_checar = [args.porta]
+    # Verifica se já existe uma instância legítima do painel-agents rodando PARA ESTE MESMO PROJETO
+    portas_para_checar = []
     arq_ports = projeto_dir / ".maestri" / "ports.json"
     if arq_ports.exists():
         try:
             salvo = json.loads(arq_ports.read_text(encoding="utf-8", errors="ignore"))
             p_salva = int(salvo.get("painel_porta", 0))
-            if p_salva and p_salva not in portas_para_checar:
-                portas_para_checar.insert(0, p_salva)
+            if p_salva:
+                portas_para_checar.append(p_salva)
         except Exception:
             pass
+    for p_cand in range(args.porta, args.porta + 40):
+        if p_cand not in portas_para_checar:
+            portas_para_checar.append(p_cand)
 
     for p_check in portas_para_checar:
         health = consultar_health_painel(p_check)
-        if health:
+        if health and _caminhos_iguais(health.get("caminho"), projeto_dir):
             ESTADO_GLOBAL["porta_ativa"] = p_check
             if args.ensure:
-                print(f"[+] Painel legítimo já está ativo na porta {p_check} (PID {health.get('pid')}).")
+                print(f"[+] Painel legítimo para '{projeto_dir.name}' já está ativo na porta {p_check} (PID {health.get('pid')}).")
                 return
             break
 
-    # Seleciona a porta livre sem conflito (IPv4 + IPv6)
+    # Seleciona a porta livre sem conflito (IPv4 + IPv6) — se 3333 estiver com outro projeto, salta para a próxima livre!
     if not args.uma_vez:
         porta_escolhida = achar_porta_inteligente(args.porta)
         ESTADO_GLOBAL["porta_ativa"] = porta_escolhida
@@ -2913,10 +2957,13 @@ def main():
 
     terminais = obter_terminais()
     ESTADO_GLOBAL["terminais"] = terminais
-    tipo = "Maestri" if hasattr(terminais, "cli") else "Tmux"
-    print(f"[+] Modo detectado: {tipo}")
+    runtime_proj = _ler_runtime_projeto(projeto_dir)
+    tipo = runtime_proj.get("host_label") or ("Maestri" if hasattr(terminais, "cli") else "Tmux")
+    print(f"[+] Modo detectado: {tipo} | Projeto: {projeto_dir}")
 
-    pasta_publica = RAIZ / "publico"
+    # Isola dados.json / dados.js / kanban.json dentro do cache do projeto (zero colisão entre workspaces)
+    pasta_publica = projeto_dir / ".agents" / "cache" / "painel"
+    pasta_publica.mkdir(parents=True, exist_ok=True)
     ESTADO_GLOBAL["pasta_saida"] = pasta_publica
 
     if args.uma_vez:
