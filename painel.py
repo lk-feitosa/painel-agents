@@ -2430,6 +2430,233 @@ def gerar_dados_mock(pasta_saida, porta_painel=3333):
     return dados
 
 
+def _ler_ultimas_linhas(path: Path, max_bytes: int = 16384) -> list[str]:
+    """Lê as últimas linhas de um arquivo JSONL sem carregar arquivos grandes inteiros."""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            if size > max_bytes:
+                f.seek(size - max_bytes)
+            chunk = f.read().decode("utf-8", errors="ignore")
+        linhas = chunk.splitlines()
+        if size > max_bytes and len(linhas) > 1:
+            linhas = linhas[1:]
+        return linhas
+    except OSError:
+        return []
+
+
+def _descobrir_agentes_nativos_standalone(projeto_dir: Path, host_id: str, runtime_proj: dict, agora_epoch: float) -> list[dict]:
+    """Descobre sessões e sub-agentes nativos ativos no workspace fora do Maestri (Orca, Codex CLI, Claude CLI, Antigravity)."""
+    resultados = []
+    home = Path.home()
+    try:
+        proj_norm = str(projeto_dir.resolve()).lower()
+    except OSError:
+        proj_norm = str(projeto_dir).lower()
+    limite_idade = 10800.0  # últimas 3 horas
+
+    # 1. Codex / Orca-Codex (~/.codex/sessions/**/*.jsonl)
+    if host_id in ("orca-codex", "codex-cli", "ide-standalone"):
+        sess_root = home / ".codex" / "sessions"
+        if sess_root.is_dir():
+            try:
+                arqs = sorted(
+                    (p for p in sess_root.rglob("*.jsonl") if (agora_epoch - p.stat().st_mtime) <= limite_idade),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )[:30]
+            except OSError:
+                arqs = []
+
+            pais_vistos = 0
+            subs_vistos = 0
+            for arq in arqs:
+                try:
+                    st = arq.stat()
+                    idade = agora_epoch - st.st_mtime
+                    with arq.open("r", encoding="utf-8", errors="ignore") as f:
+                        primeira = f.readline().strip()
+                    if not primeira:
+                        continue
+                    meta_ev = json.loads(primeira)
+                    payload = meta_ev.get("payload") or {}
+                    cwd_str = str(payload.get("cwd") or "").strip()
+                    if not cwd_str:
+                        continue
+                    try:
+                        cwd_norm = str(Path(cwd_str).resolve()).lower()
+                    except OSError:
+                        cwd_norm = cwd_str.lower()
+                    if cwd_norm != proj_norm:
+                        continue
+
+                    src = payload.get("source")
+                    sub_info = (src.get("subagent") or {}).get("thread_spawn") if isinstance(src, dict) else None
+                    eh_sub = isinstance(sub_info, dict)
+                    if eh_sub and subs_vistos >= 6:
+                        continue
+                    if not eh_sub and pais_vistos >= 1:
+                        continue
+
+                    modelo_sess = None
+                    atividade_txt = None
+                    terminou = False
+                    for ln in reversed(_ler_ultimas_linhas(arq)):
+                        ln = ln.strip()
+                        if not ln:
+                            continue
+                        try:
+                            ev = json.loads(ln)
+                        except Exception:
+                            continue
+                        ev_type = ev.get("type")
+                        ev_p = ev.get("payload") or {}
+                        if not modelo_sess and ev_type == "turn_context":
+                            modelo_sess = ev_p.get("model")
+                        if not atividade_txt:
+                            if ev_type == "response_item" and ev_p.get("type") == "function_call":
+                                fn = ev_p.get("name") or "ferramenta"
+                                atividade_txt = f"Executando {fn}"
+                            elif ev_type == "event_msg" and ev_p.get("type") == "agent_message":
+                                msg_raw = str(ev_p.get("message") or "").strip()
+                                msg = msg_raw.splitlines()[0] if msg_raw else ""
+                                if msg:
+                                    atividade_txt = msg[:90]
+                            elif ev_type == "event_msg" and ev_p.get("type") == "task_complete":
+                                terminou = True
+
+                    trabalhando_agora = (idade < 45.0) and (not terminou)
+                    estado = "trabalhando" if trabalhando_agora else "ocioso"
+                    if eh_sub:
+                        subs_vistos += 1
+                        apelido = sub_info.get("agent_nickname") or f"Sub-{subs_vistos}"
+                        papel_sub = sub_info.get("agent_role")
+                        nome_exib = f"Sub-agente · {apelido}" + (f" ({papel_sub})" if papel_sub else "")
+                        missao_txt = atividade_txt or "Sub-agente nativo Codex"
+                    else:
+                        pais_vistos += 1
+                        nome_exib = "Minerva (Orquestrador)"
+                        missao_txt = atividade_txt or "Orquestrando workspace via sub-agentes nativos"
+
+                    reg = leitor._resultado_base("codex")
+                    reg.update({
+                        "nome": nome_exib,
+                        "ferramenta_nome": runtime_proj.get("host_label") or "Orca / Codex",
+                        "modelo": modelo_sess or ("Codex (Sub-agente)" if eh_sub else "Codex"),
+                        "leitura": "ok",
+                        "estado": estado,
+                        "atividade": atividade_txt or ("Processando tarefa..." if trabalhando_agora else "Aguardando próxima ação"),
+                        "missao": {
+                            "texto": missao_txt,
+                            "situacao": estado,
+                            "previsao": "Ao vivo" if trabalhando_agora else "Modo IDE",
+                        },
+                        "conta": "sessao@codex",
+                        "prs": [],
+                    })
+                    resultados.append(reg)
+                except Exception:
+                    continue
+
+    # 2. Claude Code (~/.claude/projects/<slug>/*.jsonl)
+    if host_id in ("orca-claude", "claude-cli", "ide-standalone"):
+        claude_projs = home / ".claude" / "projects"
+        if claude_projs.is_dir():
+            proj_slug_hints = {
+                projeto_dir.name.lower(),
+                re.sub(r"[^a-zA-Z0-9]+", "-", str(projeto_dir)).strip("-").lower(),
+            }
+            for pasta in claude_projs.iterdir():
+                if not pasta.is_dir():
+                    continue
+                p_low = pasta.name.lower()
+                if not any(h and h in p_low for h in proj_slug_hints):
+                    continue
+                try:
+                    arqs = sorted(
+                        (p for p in pasta.glob("*.jsonl") if (agora_epoch - p.stat().st_mtime) <= limite_idade),
+                        key=lambda p: p.stat().st_mtime,
+                        reverse=True,
+                    )[:4]
+                except OSError:
+                    arqs = []
+                for idx, arq in enumerate(arqs):
+                    idade = agora_epoch - arq.stat().st_mtime
+                    trabalhando_agora = idade < 45.0
+                    estado = "trabalhando" if trabalhando_agora else "ocioso"
+                    reg = leitor._resultado_base("claude")
+                    reg.update({
+                        "nome": "Minerva (Claude)" if idx == 0 else f"Claude Sub-sessão {idx}",
+                        "ferramenta_nome": runtime_proj.get("host_label") or "Claude Code",
+                        "modelo": "Claude Code",
+                        "leitura": "ok",
+                        "estado": estado,
+                        "atividade": "Processando no workspace..." if trabalhando_agora else "Sessão recente no workspace",
+                        "missao": {
+                            "texto": "Orquestrando workspace Claude Code",
+                            "situacao": estado,
+                            "previsao": "Ao vivo" if trabalhando_agora else "Modo IDE",
+                        },
+                        "conta": "sessao@claude",
+                        "prs": [],
+                    })
+                    resultados.append(reg)
+
+    # 3. Antigravity App / CLI (~/.gemini/antigravity*/brain/*/.system_generated/logs/transcript.jsonl)
+    if host_id in ("antigravity-app", "ide-standalone") and not resultados:
+        for base in (home / ".gemini" / "antigravity" / "brain", home / ".gemini" / "antigravity-cli" / "brain"):
+            if not base.is_dir():
+                continue
+            try:
+                logs = sorted(
+                    (
+                        p / ".system_generated" / "logs" / "transcript.jsonl"
+                        for p in base.iterdir()
+                        if p.is_dir() and (p / ".system_generated" / "logs" / "transcript.jsonl").is_file()
+                    ),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )[:6]
+            except OSError:
+                logs = []
+            for arq in logs:
+                try:
+                    idade = agora_epoch - arq.stat().st_mtime
+                    if idade > limite_idade:
+                        continue
+                    with arq.open("r", encoding="utf-8", errors="ignore") as f:
+                        head = f.read(12000).lower()
+                    if proj_norm not in head and projeto_dir.name.lower() not in head:
+                        continue
+                    trabalhando_agora = idade < 45.0
+                    estado = "trabalhando" if trabalhando_agora else "ocioso"
+                    reg = leitor._resultado_base("agy")
+                    reg.update({
+                        "nome": "Minerva (Antigravity)",
+                        "ferramenta_nome": runtime_proj.get("host_label") or "Antigravity App",
+                        "modelo": "Antigravity (Sub-agentes Nativos)",
+                        "leitura": "ok",
+                        "estado": estado,
+                        "atividade": "Orquestrando/executando no workspace..." if trabalhando_agora else "Sessão recente no Antigravity",
+                        "missao": {
+                            "texto": "Orquestrando workspace via sub-agentes nativos",
+                            "situacao": estado,
+                            "previsao": "Ao vivo" if trabalhando_agora else "Modo IDE",
+                        },
+                        "conta": "sessao@agy",
+                        "prs": [],
+                    })
+                    resultados.append(reg)
+                    break
+                except Exception:
+                    continue
+            if resultados:
+                break
+
+    return resultados
+
+
 def ciclo_coleta(terminais, pasta_saida):
     """Executa uma rodada de leitura dos agentes e salva publico/dados.json e dados.js."""
     if ESTADO_GLOBAL.get("modo_mock"):
@@ -2531,39 +2758,48 @@ def ciclo_coleta(terminais, pasta_saida):
     projeto_dir = localizar_projeto_ativo()
     sincronizar_kanban_e_missoes(projeto_dir, leituras, quadro, agora_iso)
 
-    if not leituras and not em_maestri:
-        host_lbl = runtime_proj.get("host_label") or "Antigravity App / IDE Standalone"
-        cards_prog = []
-        kb_file = projeto_dir / ".kanban" / "board.json"
-        if kb_file.is_file():
-            try:
-                kb_doc = json.loads(kb_file.read_text(encoding="utf-8", errors="ignore"))
-                cards_prog = [c for c in (kb_doc.get("cartoes") or []) if c.get("colunaId") == "col-progresso"]
-            except Exception:
-                pass
-        reg_orq = leitor._resultado_base("agy")
-        reg_orq.update({
-            "nome": "Minerva (Orquestrador)",
-            "ferramenta_nome": host_lbl,
-            "modelo": "Sub-agentes Nativos / Swarm",
-            "leitura": "ok",
-            "estado": "trabalhando" if cards_prog else "ocioso",
-            "atividade": f"{len(cards_prog)} task(s) em andamento" if cards_prog else "Aguardando demanda no IDE (fora do Maestri)",
-            "missao": {
-                "texto": cards_prog[0].get("titulo") if cards_prog else "Orquestrando workspace via sub-agentes nativos",
-                "situacao": "trabalhando" if cards_prog else "ocioso",
-                "previsao": "Modo IDE",
-            },
-            "conta": "sessao@ide",
-            "prs": [],
-        })
-        leituras.append(reg_orq)
-        if reg_orq["estado"] == "trabalhando":
-            trabalhando += 1
-        else:
-            ociosos += 1
-
     host_id = runtime_proj.get("host") or ("maestri" if em_maestri else "ide-standalone")
+    if not leituras and not em_maestri:
+        nativos = _descobrir_agentes_nativos_standalone(projeto_dir, host_id, runtime_proj, agora_epoch)
+        if nativos:
+            for reg_n in nativos:
+                leituras.append(reg_n)
+                if reg_n.get("estado") == "trabalhando":
+                    trabalhando += 1
+                else:
+                    ociosos += 1
+        else:
+            host_lbl = runtime_proj.get("host_label") or "Antigravity App / IDE Standalone"
+            cards_prog = []
+            kb_file = projeto_dir / ".kanban" / "board.json"
+            if kb_file.is_file():
+                try:
+                    kb_doc = json.loads(kb_file.read_text(encoding="utf-8", errors="ignore"))
+                    cards_prog = [c for c in (kb_doc.get("cartoes") or []) if c.get("colunaId") == "col-progresso"]
+                except Exception:
+                    pass
+            reg_orq = leitor._resultado_base("agy")
+            reg_orq.update({
+                "nome": "Minerva (Orquestrador)",
+                "ferramenta_nome": host_lbl,
+                "modelo": "Sub-agentes Nativos / Swarm",
+                "leitura": "ok",
+                "estado": "trabalhando" if cards_prog else "ocioso",
+                "atividade": f"{len(cards_prog)} task(s) em andamento" if cards_prog else "Aguardando demanda no IDE (fora do Maestri)",
+                "missao": {
+                    "texto": cards_prog[0].get("titulo") if cards_prog else "Orquestrando workspace via sub-agentes nativos",
+                    "situacao": "trabalhando" if cards_prog else "ocioso",
+                    "previsao": "Modo IDE",
+                },
+                "conta": "sessao@ide",
+                "prs": [],
+            })
+            leituras.append(reg_orq)
+            if reg_orq["estado"] == "trabalhando":
+                trabalhando += 1
+            else:
+                ociosos += 1
+
     contas_info = descobrir_contas_local(leituras, agora_epoch, em_maestri=em_maestri, host_id=host_id)
     ecossistema = descobrir_ecossistema_projeto(projeto_dir, contas_info, em_maestri=em_maestri, runtime_proj=runtime_proj)
 
