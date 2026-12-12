@@ -1614,27 +1614,7 @@ def sincronizar_kanban_e_missoes(projeto_dir, leituras, quadro, agora_iso):
         checklist = c.get("checklist") or []
         pendentes_chk = [item.get("texto", "") for item in checklist if not item.get("concluido")]
 
-        aguarda_usuario = any(
-            termo in (titulo + " " + " ".join(pendentes_chk)).lower()
-            for termo in ("aprovação", "aprovacao", "usuário", "usuario", "alinhamento")
-        )
-
-        if aguarda_usuario and col in ("col-todo", "col-progresso", "col-revisao"):
-            pendencias_auto.append({
-                "id": c.get("id") or "kb-aprovacao",
-                "texto": f"{titulo} ({board.get('titulo', projeto_dir.name)})",
-                "criada_em": c.get("criadoEm") or agora_iso,
-                "tipo": "pergunta",
-                "recomendacao": "Aprovar a Spec e escolher entre alocação automática de modelos (Minerva) ou escolha manual por terminal.",
-                "destrava": "Recrutamento dos terminais Team CODES (Back-End, Front-End, QA e Reviewer) com os melhores modelos",
-                "tempo": "1 min",
-                "passos": [
-                    "Revise os artefatos `docs/spec.md`, `docs/architecture.md` e `docs/adr/` do projeto",
-                    "No terminal da `Minerva`, aprove o plano e peça a sugestão de modelos por terminal (`Codex`, `Claude`, `Gemini`)",
-                    "Escolha a opção `1 (Automático pela Minerva)` ou `2 (Escolher manualmente cada modelo)` para iniciar a execução",
-                ],
-                "fontes": ["docs/spec.md", "docs/architecture.md", "docs/ports.md", ".kanban/board.json"],
-            })
+        aguarda_usuario = col == "col-backlog"
 
         if agente_card:
             chave = agente_card.lower()
@@ -1651,6 +1631,61 @@ def sincronizar_kanban_e_missoes(projeto_dir, leituras, quadro, agora_iso):
                         "previsao": "Aguardando seu OK" if aguarda_usuario else "Ciclo atual",
                     },
                 }
+
+    cards_backlog = [c for c in cartoes if c.get("colunaId") == "col-backlog"]
+    porta_kb = ESTADO_GLOBAL.get("porta_kanban") or 3334
+    kb_url = f"http://localhost:{porta_kb}/"
+    rt_sync = _ler_runtime_projeto(projeto_dir)
+    host_sync = rt_sync.get("host") or "maestri"
+
+    for reg in leituras:
+        if reg.get("aviso"):
+            passo_host = (
+                "No Maestri, execute `maestri recruit --replace` para trocar o terminal para outro provedor com cota."
+                if host_sync == "maestri"
+                else "No Orca/IDE, selecione outra conta com cota livre e abra um Novo Chat neste workspace para continuar."
+            )
+            pendencias_auto.append({
+                "id": f"cota-{reg.get('nome', 'agente')}",
+                "texto": f"{reg.get('nome', 'Agente')} parou por limite de cota",
+                "criada_em": agora_iso,
+                "tipo": "bloqueio",
+                "recomendacao": passo_host,
+                "destrava": "Retomada da execução das tasks em andamento",
+                "tempo": "1 min",
+                "acao_url": kb_url,
+                "acao_label": "Abrir Kanban",
+                "passos": [
+                    f"Motivo reportado: `{reg.get('aviso')}`",
+                    passo_host,
+                ],
+                "fontes": [".kanban/board.json"],
+            })
+            break
+
+    if cards_backlog:
+        nomes_bl = ", ".join((c.get("id") or c.get("titulo") or "Card") for c in cards_backlog[:4])
+        passo_chat = (
+            "No terminal da `Minerva` no Maestri, confirme Backlog, Modelos (Tier N-1) e Skills/MCPs para iniciar."
+            if host_sync == "maestri"
+            else f"No chat da Minerva ({rt_sync.get('host_label') or host_sync}), responda à Confirmação Tripla para iniciar."
+        )
+        pendencias_auto.append({
+            "id": "kb-gate-triplo",
+            "texto": f"{len(cards_backlog)} task(s) no Backlog aguardando aprovação ({nomes_bl})",
+            "criada_em": agora_iso,
+            "tipo": "pergunta",
+            "recomendacao": "Revisar o Backlog no Kanban e aprovar no chat da Minerva.",
+            "destrava": "Início da execução pelo time com as tasks movidas para A Fazer / Em Progresso",
+            "tempo": "1 min",
+            "acao_url": kb_url,
+            "acao_label": "Abrir Kanban",
+            "passos": [
+                "Revise os cards em `Backlog` no Kanban e o escopo em `docs/spec.md`",
+                passo_chat,
+            ],
+            "fontes": ["docs/spec.md", ".kanban/board.json"],
+        })
 
     global ESTADO_ANTERIOR_CARTOES
     for c in cartoes:
@@ -2501,6 +2536,7 @@ def _descobrir_agentes_nativos_standalone(projeto_dir: Path, host_id: str, runti
 
                     modelo_sess = None
                     atividade_txt = None
+                    aviso_txt = None
                     terminou = None
                     for ln in reversed(_ler_ultimas_linhas(arq)):
                         ln = ln.strip()
@@ -2517,10 +2553,15 @@ def _descobrir_agentes_nativos_standalone(projeto_dir: Path, host_id: str, runti
                         if terminou is None:
                             if ev_type == "event_msg" and ev_p.get("type") in ("task_complete", "turn_aborted"):
                                 terminou = True
+                                err_ev = ev_p.get("error")
+                                if isinstance(err_ev, dict) and err_ev.get("message"):
+                                    aviso_txt = str(err_ev.get("message")).splitlines()[0][:120]
                             elif ev_type == "event_msg" and ev_p.get("type") in ("task_started", "user_message"):
                                 terminou = False
                         if not atividade_txt:
-                            if ev_type == "response_item" and ev_p.get("type") in ("function_call", "custom_tool_call"):
+                            if aviso_txt:
+                                atividade_txt = "Limite de cota atingido"
+                            elif ev_type == "response_item" and ev_p.get("type") in ("function_call", "custom_tool_call"):
                                 fn = ev_p.get("name") or "ferramenta"
                                 atividade_txt = f"Executando {fn}"
                             elif ev_type == "event_msg" and ev_p.get("type") == "agent_message":
@@ -2550,6 +2591,7 @@ def _descobrir_agentes_nativos_standalone(projeto_dir: Path, host_id: str, runti
                         "modelo": modelo_sess or ("Codex (Sub-agente)" if eh_sub else "Codex"),
                         "leitura": "ok",
                         "estado": estado,
+                        "aviso": aviso_txt,
                         "atividade": atividade_txt or ("Processando tarefa..." if trabalhando_agora else "Aguardando próxima ação"),
                         "missao": {
                             "texto": missao_txt,

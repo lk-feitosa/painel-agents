@@ -446,6 +446,8 @@
   .eco-tabela-rot { width: 100%; border-collapse: collapse; font-size: 12px; }
   .eco-tabela-rot th, .eco-tabela-rot td { text-align: left; padding: 7px 16px; border-top: 1px solid var(--fio); vertical-align: middle; }
   .eco-tabela-rot th { font-size: 10.5px; font-weight: 500; color: var(--apagado); border-top: 0; padding-top: 4px; padding-bottom: 4px; }
+  .acao-btn { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--tinta); background: var(--sup2); border: 1px solid var(--fio-forte); border-radius: 7px; padding: 3px 10px; text-decoration: none; margin-left: 8px; white-space: nowrap; }
+  .acao-btn:hover { border-color: var(--bom); color: var(--bom-tinta); }
   .eco-modelo-pill { display: inline-block; font-size: 11px; font-weight: 550; color: var(--tinta); background: var(--sup2); border: 1px solid var(--fio); border-radius: 6px; padding: 2px 8px; }
 
   /* ---------- Portas agrupadas por Workspace (estilo Orca) ---------- */
@@ -1280,8 +1282,9 @@ function comCodigo(texto) {
 function htmlFrentePedido(p, agoraS) {
   var t = Date.parse(p.criada_em);
   var rec = p.tipo === "pergunta" && p.recomendacao ? '<span class="r">Recomendo: ' + esc(p.recomendacao) + '</span>' : '';
+  var btnAcao = p.acao_url ? '<a class="acao-btn" href="' + esc(p.acao_url) + '" target="_blank" rel="noopener">' + esc(p.acao_label || 'Abrir') + ' ↗</a>' : '';
   var idade = isNaN(t) ? '' : '<span class="q" title="' + esc(quando(p.criada_em)) + '">há ' + esc(haMinutos(agoraS - t / 1000)) + '</span>';
-  return lb(0, '<span class="n"></span>') + lb(1, '<span class="t" title="' + esc(p.texto) + '">' + esc(p.texto) + rec + '</span>') + lb(2, idade);
+  return lb(0, '<span class="n"></span>') + lb(1, '<span class="t" title="' + esc(p.texto) + '">' + esc(p.texto) + rec + '</span>') + lb(2, btnAcao + idade);
 }
 function htmlVersoPedido(p, agoraS) {
   if (!temPassos(p)) return '';
@@ -1295,9 +1298,10 @@ function htmlVersoPedido(p, agoraS) {
     html += '<div class="fontes"><span>' + (p.fontes.length === 1 ? 'Fonte' : 'Fontes') + ':</span>' +
             p.fontes.map(function (f) { return '<span class="cod" role="button" tabindex="0" title="Clique para copiar">' + esc(f) + '</span>'; }).join('') + '</div>';
   }
+  var btnAcao = p.acao_url ? '<a class="acao-btn" href="' + esc(p.acao_url) + '" target="_blank" rel="noopener" style="margin:0 0 4px 0">' + esc(p.acao_label || 'Abrir') + ' ↗</a>' : '';
   var idade = isNaN(t) ? '' : '<span class="q" title="' + esc(quando(p.criada_em)) + '">há ' + esc(haMinutos(agoraS - t / 1000)) + '</span>';
   return lb(0, '<span class="n"></span>') + lb(1, '<div class="detalhe">' + html + '</div>') +
-         lb(2, '<button type="button" class="voltar-linha">Voltar</button>' + (idade ? '<br>' + idade : ''));
+         lb(2, btnAcao + '<button type="button" class="voltar-linha">Voltar</button>' + (idade ? '<br>' + idade : ''));
 }
 var itens = {};
 function itemDe(p, chave) {
