@@ -2810,8 +2810,6 @@ def ciclo_coleta(terminais, pasta_saida):
     quadro.setdefault("erro", None)
 
     projeto_dir = localizar_projeto_ativo()
-    sincronizar_kanban_e_missoes(projeto_dir, leituras, quadro, agora_iso)
-
     host_id = runtime_proj.get("host") or ("maestri" if em_maestri else "ide-standalone")
     if not leituras and not em_maestri:
         nativos = _descobrir_agentes_nativos_standalone(projeto_dir, host_id, runtime_proj, agora_epoch)
@@ -2854,6 +2852,7 @@ def ciclo_coleta(terminais, pasta_saida):
             else:
                 ociosos += 1
 
+    sincronizar_kanban_e_missoes(projeto_dir, leituras, quadro, agora_iso)
     contas_info = descobrir_contas_local(leituras, agora_epoch, em_maestri=em_maestri, host_id=host_id)
     ecossistema = descobrir_ecossistema_projeto(projeto_dir, contas_info, em_maestri=em_maestri, runtime_proj=runtime_proj)
 
