@@ -448,6 +448,37 @@
   .eco-tabela-rot th { font-size: 10.5px; font-weight: 500; color: var(--apagado); border-top: 0; padding-top: 4px; padding-bottom: 4px; }
   .eco-modelo-pill { display: inline-block; font-size: 11px; font-weight: 550; color: var(--tinta); background: var(--sup2); border: 1px solid var(--fio); border-radius: 6px; padding: 2px 8px; }
 
+  /* ---------- Portas agrupadas por Workspace (estilo Orca) ---------- */
+  .portas-wrap { display: flex; flex-direction: column; gap: 10px; padding: 8px 16px 14px; }
+  .portas-grupo { border: 1px solid var(--fio); border-radius: 10px; background: var(--sup2); overflow: hidden; }
+  .portas-grupo.ativo { border-color: color-mix(in srgb, var(--bom) 45%, var(--fio)); }
+  .portas-grupo-topo { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: var(--sup); border-bottom: 1px solid var(--fio); }
+  .portas-grupo-nome { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--tinta); min-width: 0; }
+  .portas-grupo-ponto { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--apagado); }
+  .portas-grupo.ativo .portas-grupo-ponto { background: var(--bom); }
+  .portas-grupo-qtd { font-size: 11px; font-weight: 600; color: var(--tinta2); background: var(--sup2); border: 1px solid var(--fio); border-radius: 999px; padding: 1px 8px; font-variant-numeric: tabular-nums; }
+  .portas-lista { display: flex; flex-direction: column; }
+  .portas-item { display: grid; grid-template-columns: 92px minmax(180px, 1.4fr) minmax(140px, 1fr) auto; align-items: center; gap: 12px; padding: 7px 12px; border-top: 1px solid var(--fio); font-size: 12px; }
+  .portas-item:first-child { border-top: 0; }
+  .portas-item:hover { background: color-mix(in srgb, var(--sup) 60%, transparent); }
+  .portas-num { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 650; font-size: 12px; color: var(--tinta); text-decoration: none; }
+  a.portas-num:hover { color: var(--bom-tinta); text-decoration: underline; }
+  .portas-srv { color: var(--tinta); font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .portas-proc { color: var(--apagado); font-size: 11px; font-weight: 400; margin-left: 6px; }
+  .portas-addr { color: var(--tinta2); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .portas-st { font-size: 11px; font-weight: 550; white-space: nowrap; text-align: right; color: var(--tinta2); }
+  .portas-st.ok { color: var(--bom-tinta); }
+  .portas-externas { border: 1px solid var(--fio); border-radius: 10px; background: var(--sup2); overflow: hidden; }
+  .portas-externas summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--sup); font-size: 11.5px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--tinta2); user-select: none; }
+  .portas-externas summary::-webkit-details-marker { display: none; }
+  .portas-externas[open] summary { border-bottom: 1px solid var(--fio); }
+  .portas-ext-seta { font-size: 11px; color: var(--apagado); transition: transform 140ms ease; }
+  .portas-externas[open] .portas-ext-seta { transform: rotate(180deg); }
+  @media (max-width: 760px) {
+    .portas-item { grid-template-columns: 76px 1fr; gap: 4px 10px; }
+    .portas-addr, .portas-st { text-align: left; }
+  }
+
   /* ---------- Grafo de Arquitetura Interativo ---------- */
   .view-grafo-wrap { width: 100%; max-width: 1400px; margin: 0 auto; padding: 16px 20px; }
   .grafo-container { display: flex; gap: 14px; position: relative; width: 100%; min-height: 580px; height: calc(100vh - 190px); }
@@ -1448,23 +1479,95 @@ function desenharPortas() {
   var portas = (eco && Array.isArray(eco.portas)) ? eco.portas : [];
   if (!portas.length) { secao.hidden = true; return; }
   secao.hidden = false;
+
+  var nomeProjAtivo = (eco && eco.projeto) ? eco.projeto : "Projeto Ativo";
+  var arquivoPorts = (eco && eco.ports_file) ? eco.ports_file : ".agents/ports.json";
+
+  var gruposWs = {};
+  var ordemWs = [];
+  var externas = [];
+
+  portas.forEach(function (p) {
+    var escopo = p.escopo || "externo";
+    if (escopo === "externo") {
+      externas.push(p);
+      return;
+    }
+    var ws = p.workspace || (escopo === "projeto" ? nomeProjAtivo : "Outro Workspace");
+    if (!gruposWs[ws]) {
+      gruposWs[ws] = { nome: ws, ativo: escopo === "projeto", itens: [] };
+      ordemWs.push(ws);
+    }
+    if (escopo === "projeto") gruposWs[ws].ativo = true;
+    gruposWs[ws].itens.push(p);
+  });
+
+  ordemWs.sort(function (a, b) {
+    if (gruposWs[a].ativo !== gruposWs[b].ativo) return gruposWs[a].ativo ? -1 : 1;
+    return a.localeCompare(b);
+  });
+
   por(el("portas-conta"), String(portas.length));
   classe(el("portas-conta"), "zero", portas.length === 0);
-  por(el("portas-nota"), "Sincronizado em docs/ports.md e .maestri/ports.json · IPv4/IPv6 Dual-Stack");
+  por(
+    el("portas-nota"),
+    ordemWs.length + " espaço(s) de trabalho · " + externas.length + " externa(s) · " + arquivoPorts + " e docs/ports.md"
+  );
 
-  var html = '<table class="eco-tabela-rot"><thead><tr><th>Porta</th><th>Escopo</th><th>Serviço / Aplicação</th><th>PID &amp; Bind</th><th>Status</th></tr></thead><tbody>';
-  portas.forEach(function (p) {
+  function renderLinhaPorta(p) {
     var ehProj = p.escopo === "projeto";
-    var badgeEscopo = ehProj
-      ? '<span class="eco-tag" style="color:var(--bom-tinta);border-color:var(--bom)">Projeto / Maestri</span>'
-      : '<span class="eco-tag">App Externo</span>';
     var linkPorta = p.url
-      ? '<a href="' + esc(p.url) + '" target="_blank" rel="noopener" class="cod" style="text-decoration:none">:' + esc(p.porta) + "</a>"
-      : '<span class="cod">:' + esc(p.porta) + "</span>";
-    html += "<tr><td><b>" + linkPorta + "</b></td><td>" + badgeEscopo + "</td><td><b>" + esc(p.servico) + '</b> <span style="color:var(--apagado);font-size:11px">(' + esc(p.processo) + ')</span></td><td style="font-variant-numeric:tabular-nums;color:var(--tinta2)">PID ' + esc(p.pid) + " · " + esc(p.endereco) + '</td><td style="color:' + (ehProj ? "var(--bom-tinta)" : "var(--tinta2)") + '">' + esc(p.status) + "</td></tr>";
+      ? '<a href="' + esc(p.url) + '" target="_blank" rel="noopener" class="portas-num">:' + esc(p.porta) + "</a>"
+      : '<span class="portas-num">:' + esc(p.porta) + "</span>";
+    var enderecoTxt = p.url ? ("localhost:" + p.porta + " · PID " + p.pid) : (p.endereco + ":" + p.porta + " · PID " + p.pid);
+    var statusCls = ehProj ? "portas-st ok" : "portas-st";
+    return (
+      '<div class="portas-item">' +
+        '<div>' + linkPorta + '</div>' +
+        '<div class="portas-srv" title="' + esc(p.servico + " (" + p.processo + ")") + '">' +
+          esc(p.servico) + '<span class="portas-proc">' + esc(p.processo) + '</span>' +
+        '</div>' +
+        '<div class="portas-addr">' + esc(enderecoTxt) + '</div>' +
+        '<div class="' + statusCls + '">' + esc(p.status) + '</div>' +
+      '</div>'
+    );
+  }
+
+  var html = '<div class="portas-wrap">';
+  ordemWs.forEach(function (ws) {
+    var g = gruposWs[ws];
+    var badgeAtivo = g.ativo
+      ? '<span class="eco-tag" style="color:var(--bom-tinta);border-color:var(--bom)">Ativo</span>'
+      : '<span class="eco-tag">Outro Workspace</span>';
+    html +=
+      '<div class="portas-grupo' + (g.ativo ? " ativo" : "") + '">' +
+        '<div class="portas-grupo-topo">' +
+          '<div class="portas-grupo-nome"><i class="portas-grupo-ponto"></i><span>' + esc(g.nome) + '</span>' + badgeAtivo + '</div>' +
+          '<span class="portas-grupo-qtd">' + g.itens.length + '</span>' +
+        '</div>' +
+        '<div class="portas-lista">' + g.itens.map(renderLinhaPorta).join("") + '</div>' +
+      '</div>';
   });
-  html += "</tbody></table>";
-  por(el("portas-corpo"), html);
+
+  if (externas.length) {
+    var aberto = false;
+    try { aberto = sessionStorage.getItem("minerva_portas_ext_abertas") === "1"; } catch (e) {}
+    html +=
+      '<details class="portas-externas"' + (aberto ? " open" : "") + '>' +
+        '<summary><span>Portas Externas (' + externas.length + ')</span><span class="portas-ext-seta">▾</span></summary>' +
+        '<div class="portas-lista">' + externas.map(renderLinhaPorta).join("") + '</div>' +
+      '</details>';
+  }
+  html += '</div>';
+
+  var corpo = el("portas-corpo");
+  por(corpo, html);
+  var det = corpo ? corpo.querySelector(".portas-externas") : null;
+  if (det) {
+    det.addEventListener("toggle", function () {
+      try { sessionStorage.setItem("minerva_portas_ext_abertas", det.open ? "1" : "0"); } catch (e) {}
+    });
+  }
 }
 
 function desenharEcossistema() {

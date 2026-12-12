@@ -207,15 +207,30 @@ def achar_porta_inteligente(porta_preferida=3333, max_tentativas=40):
     return porta_preferida + max_tentativas
 
 
+def _extrair_workspace_de_cmd(cmd_pr: str) -> str | None:
+    """Extrai o nome do workspace/projeto a partir de argumentos --projeto ou caminhos comuns na CommandLine."""
+    if not cmd_pr:
+        return None
+    m = re.search(r'--projeto\s+(?:"([^"]+)"|\'([^\']+)\'|(\S+))', cmd_pr, re.I)
+    if m:
+        caminho = next((g for g in m.groups() if g), "")
+        if caminho:
+            nome = Path(caminho.rstrip("\\/")).name
+            if nome:
+                return nome
+    return None
+
+
 def escanear_portas_ativas(porta_painel, projeto_dir):
-    """Escaneia as portas TCP locais (3000..9999) e classifica entre Projeto/Maestri e Apps Externos."""
+    """Escaneia as portas TCP locais (3000..9999) e classifica entre Projeto Ativo, Outros Workspaces e Apps Externos."""
     agora = time.time()
     cache = ESTADO_GLOBAL["cache_portas"]
-    if agora - cache["lido_em"] < 300.0 and cache["lista"]:
+    if agora - cache["lido_em"] < 15.0 and cache["lista"]:
         return cache["lista"]
 
     flags_oculto = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     portas_detectadas = {}
+    nome_proj = projeto_dir.name if projeto_dir else "Projeto"
     # Sempre inclui o próprio Painel e o Kanban nas portas ativas
     portas_detectadas[porta_painel] = {
         "porta": porta_painel,
@@ -224,6 +239,7 @@ def escanear_portas_ativas(porta_painel, projeto_dir):
         "processo": "python (painel-agents)",
         "servico": "Painel de Agentes (Telemetria & Cotas)",
         "escopo": "projeto",
+        "workspace": nome_proj,
         "url": f"http://localhost:{porta_painel}/",
         "urls_extras": [
             {"rotulo": "Painel", "url": f"http://localhost:{porta_painel}/"},
@@ -240,6 +256,7 @@ def escanear_portas_ativas(porta_painel, projeto_dir):
             "processo": "python (painel-agents)",
             "servico": "Kanban Minimalista do Projeto",
             "escopo": "projeto",
+            "workspace": nome_proj,
             "url": f"http://localhost:{porta_kanban}/",
             "urls_extras": [
                 {"rotulo": "Kanban", "url": f"http://localhost:{porta_kanban}/"},
@@ -314,11 +331,13 @@ def escanear_portas_ativas(porta_painel, projeto_dir):
                         or ((not eh_outro_painel) and "painel-agents" in cmd_pr.lower())
                         or (not eh_outro_painel and projeto_dir.name.lower() in cmd_pr.lower())
                     )
+                    ws_outro = None if eh_proj else _extrair_workspace_de_cmd(cmd_pr)
+                    eh_outro_ws = (not eh_proj) and (eh_outro_painel or bool(ws_outro))
                     # Nome amigável do serviço
                     if "painel.py" in cmd_pr.lower():
-                        servico = "Painel de Agentes" if eh_proj else "Painel de Outro Projeto"
+                        servico = "Painel de Agentes"
                     elif "kanban.py" in cmd_pr.lower():
-                        servico = "Kanban Minimalista" if eh_proj else "Kanban de Outro Projeto"
+                        servico = "Kanban Minimalista"
                     elif "http.server" in cmd_pr.lower():
                         servico = f"Servidor HTTP Python ({nome_pr})"
                     elif "anydesk" in nome_pr.lower():
@@ -332,6 +351,14 @@ def escanear_portas_ativas(porta_painel, projeto_dir):
                     else:
                         servico = nome_pr
 
+                    escopo_item = "projeto" if eh_proj else ("outro_projeto" if eh_outro_ws else "externo")
+                    workspace_item = nome_proj if eh_proj else (ws_outro or "Outro Workspace" if eh_outro_ws else "Portas Externas")
+                    status_item = (
+                        "Ativo no Projeto"
+                        if eh_proj
+                        else ("Outro Workspace" if eh_outro_ws else "Porta Externa Ocupada")
+                    )
+
                     chave = porta
                     if chave not in portas_detectadas:
                         portas_detectadas[chave] = {
@@ -340,9 +367,10 @@ def escanear_portas_ativas(porta_painel, projeto_dir):
                             "pid": pid,
                             "processo": nome_pr,
                             "servico": servico,
-                            "escopo": "projeto" if eh_proj else "externo",
-                            "url": f"http://localhost:{porta}" if ("http" in servico.lower() or eh_proj) else None,
-                            "status": "Ativo no Projeto" if eh_proj else "Porta Externa Ocupada",
+                            "escopo": escopo_item,
+                            "workspace": workspace_item,
+                            "url": f"http://localhost:{porta}" if ("http" in servico.lower() or eh_proj or eh_outro_ws) else None,
+                            "status": status_item,
                         }
         except Exception:
             pass
@@ -489,7 +517,11 @@ def escanear_portas_ativas(porta_painel, projeto_dir):
 
     lista_ordenada = sorted(
         portas_detectadas.values(),
-        key=lambda x: (0 if x["escopo"] == "projeto" else 1, x["porta"]),
+        key=lambda x: (
+            0 if x.get("escopo") == "projeto" else (1 if x.get("escopo") == "outro_projeto" else 2),
+            str(x.get("workspace") or "").lower(),
+            x["porta"],
+        ),
     )
     cache["lido_em"] = agora
     cache["lista"] = lista_ordenada
@@ -549,9 +581,9 @@ def salvar_mapa_portas_projeto(projeto_dir, porta_painel, lista_portas):
             f"# 🔌 Mapa de Portas Ativas — `{projeto_dir.name}`",
             "",
             f"> **Atualizado automaticamente pelo Painel de Agentes em:** `{agora_str}`  ",
-            "> **Regra Anti-Colisão:** Antes de subir qualquer servidor local (API, Front-end, Testes), verifique esta tabela ou `.maestri/ports.json`. Se uma porta estiver ocupada por aplicação externa, o sistema salta automaticamente para a próxima porta livre.",
+            f"> **Regra Anti-Colisão:** Antes de subir qualquer servidor local (API, Front-end, Testes), verifique esta tabela ou `{ports_path.relative_to(projeto_dir).as_posix()}`. Se uma porta estiver ocupada por aplicação externa, o sistema salta automaticamente para a próxima porta livre.",
             "",
-            "## 1. Serviços do Projeto & Maestri",
+            "## 1. Serviços do Projeto",
             "",
             "| Porta | Serviço | URL Local | PID | Endereço | Status |",
             "| :--- | :--- | :--- | :--- | :--- | :--- |",
@@ -1870,6 +1902,15 @@ def descobrir_ecossistema_projeto(projeto_dir, contas_info, em_maestri: bool = T
         "governanca_ativa": tem_agents_gov,
         "porta_painel": porta_atual,
         "arquivo_portas": str(projeto_dir / "docs" / "ports.md"),
+        "ports_file": (
+            ".maestri/ports.json"
+            if (
+                _ler_runtime_projeto(projeto_dir).get("host") == "maestri"
+                or bool(os.environ.get("MAESTRI_PIPE"))
+                or (projeto_dir / ".maestri" / "roles").is_dir()
+            )
+            else ".agents/ports.json"
+        ),
         "portas": portas_ativas,
         "skills": skills,
         "mcps": mcps,
