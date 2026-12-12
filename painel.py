@@ -505,14 +505,21 @@ def salvar_mapa_portas_projeto(projeto_dir, porta_painel, lista_portas):
         return
 
     agora_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    pasta_maestri = projeto_dir / ".maestri"
-    ports_path = pasta_maestri / "ports.json"
+    rt_proj = _ler_runtime_projeto(projeto_dir)
+    em_maestri_ports = (
+        rt_proj.get("host") == "maestri"
+        or bool(os.environ.get("MAESTRI_PIPE"))
+        or (projeto_dir / ".maestri" / "roles").is_dir()
+    )
+    ports_path = (projeto_dir / ".maestri" / "ports.json") if em_maestri_ports else (projeto_dir / ".agents" / "ports.json")
     existente = {}
-    if ports_path.exists():
-        try:
-            existente = json.loads(ports_path.read_text(encoding="utf-8", errors="ignore"))
-        except Exception:
-            existente = {}
+    for cand_pf in (ports_path, projeto_dir / ".agents" / "ports.json", projeto_dir / ".maestri" / "ports.json"):
+        if cand_pf.exists():
+            try:
+                existente = json.loads(cand_pf.read_text(encoding="utf-8-sig", errors="ignore"))
+                break
+            except Exception:
+                existente = {}
 
     porta_kanban = ESTADO_GLOBAL.get("porta_kanban") or existente.get("kanban_porta") or (existente.get("kanban") or {}).get("porta")
     payload_ports = {
@@ -528,7 +535,7 @@ def salvar_mapa_portas_projeto(projeto_dir, porta_painel, lista_portas):
         payload_ports["kanban_url"] = f"http://localhost:{porta_kanban}/"
 
     try:
-        pasta_maestri.mkdir(parents=True, exist_ok=True)
+        ports_path.parent.mkdir(parents=True, exist_ok=True)
         comum.gravar_atomico(
             ports_path,
             json.dumps(payload_ports, ensure_ascii=False, indent=2),
@@ -848,7 +855,9 @@ def descobrir_contas_local(leituras, agora_epoch, em_maestri: bool = True, host_
     lista_contas = []
 
     # 1. Antigravity / Google AI Pro
-    agy_desativado = _provedor_desativado_no_maestri(home, "antigravity")
+    agy_desativado = _provedor_desativado_no_maestri(home, "antigravity") or (
+        not em_maestri and host_id in ("orca-codex", "codex-cli", "orca-claude", "claude-cli")
+    )
     agy_email = None
     agy_modelo = None
     agy_esforco = "medium"
@@ -1105,8 +1114,10 @@ def descobrir_contas_local(leituras, agora_epoch, em_maestri: bool = True, host_
             "barras": barras_geral_agy,
         })
 
-    # 2. OpenAI Codex CLI (oculta automaticamente em modo nativo Antigravity App se não houver terminal Codex)
-    codex_desativado = _provedor_desativado_no_maestri(home, "codex") or (not em_maestri and host_id == "antigravity-app")
+    # 2. OpenAI Codex CLI (oculta automaticamente em modo nativo Antigravity App / Claude-only)
+    codex_desativado = _provedor_desativado_no_maestri(home, "codex") or (
+        not em_maestri and host_id in ("antigravity-app", "orca-claude", "claude-cli")
+    )
     codex_dir = home / ".codex"
     codex_auth = codex_dir / "auth.json"
     codex_email = None
@@ -1285,7 +1296,9 @@ def descobrir_contas_local(leituras, agora_epoch, em_maestri: bool = True, host_
         })
 
     # 3. Claude Code CLI (só exibe se autenticado e aplicável ao host ativo)
-    claude_desativado = _provedor_desativado_no_maestri(home, "claude") or (not em_maestri and host_id == "antigravity-app")
+    claude_desativado = _provedor_desativado_no_maestri(home, "claude") or (
+        not em_maestri and host_id in ("antigravity-app", "orca-codex", "codex-cli")
+    )
     claude_cfg = home / ".claude.json"
     claude_cred = home / ".claude" / ".credentials.json"
     agentes_claude = [a["nome"] for a in leituras if a.get("ferramenta") == "claude"]
@@ -2943,15 +2956,15 @@ def main():
 
     # Verifica se já existe uma instância legítima do painel-agents rodando PARA ESTE MESMO PROJETO
     portas_para_checar = []
-    arq_ports = projeto_dir / ".maestri" / "ports.json"
-    if arq_ports.exists():
-        try:
-            salvo = json.loads(arq_ports.read_text(encoding="utf-8", errors="ignore"))
-            p_salva = int(salvo.get("painel_porta", 0))
-            if p_salva:
-                portas_para_checar.append(p_salva)
-        except Exception:
-            pass
+    for arq_ports in (projeto_dir / ".agents" / "ports.json", projeto_dir / ".maestri" / "ports.json"):
+        if arq_ports.exists():
+            try:
+                salvo = json.loads(arq_ports.read_text(encoding="utf-8-sig", errors="ignore"))
+                p_salva = int(salvo.get("painel_porta", 0))
+                if p_salva and p_salva not in portas_para_checar:
+                    portas_para_checar.append(p_salva)
+            except Exception:
+                pass
     for p_cand in range(args.porta, args.porta + 40):
         if p_cand not in portas_para_checar:
             portas_para_checar.append(p_cand)
