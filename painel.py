@@ -2501,7 +2501,7 @@ def _descobrir_agentes_nativos_standalone(projeto_dir: Path, host_id: str, runti
 
                     modelo_sess = None
                     atividade_txt = None
-                    terminou = False
+                    terminou = None
                     for ln in reversed(_ler_ultimas_linhas(arq)):
                         ln = ln.strip()
                         if not ln:
@@ -2514,8 +2514,13 @@ def _descobrir_agentes_nativos_standalone(projeto_dir: Path, host_id: str, runti
                         ev_p = ev.get("payload") or {}
                         if not modelo_sess and ev_type == "turn_context":
                             modelo_sess = ev_p.get("model")
+                        if terminou is None:
+                            if ev_type == "event_msg" and ev_p.get("type") in ("task_complete", "turn_aborted"):
+                                terminou = True
+                            elif ev_type == "event_msg" and ev_p.get("type") in ("task_started", "user_message"):
+                                terminou = False
                         if not atividade_txt:
-                            if ev_type == "response_item" and ev_p.get("type") == "function_call":
+                            if ev_type == "response_item" and ev_p.get("type") in ("function_call", "custom_tool_call"):
                                 fn = ev_p.get("name") or "ferramenta"
                                 atividade_txt = f"Executando {fn}"
                             elif ev_type == "event_msg" and ev_p.get("type") == "agent_message":
@@ -2523,17 +2528,16 @@ def _descobrir_agentes_nativos_standalone(projeto_dir: Path, host_id: str, runti
                                 msg = msg_raw.splitlines()[0] if msg_raw else ""
                                 if msg:
                                     atividade_txt = msg[:90]
-                            elif ev_type == "event_msg" and ev_p.get("type") == "task_complete":
-                                terminou = True
 
-                    trabalhando_agora = (idade < 45.0) and (not terminou)
+                    # Em Codex/Orca, enquanto o turno não emitiu task_complete/turn_aborted (até 30 min), está ativo
+                    trabalhando_agora = (terminou is False or (terminou is None and idade < 900.0)) and (idade < 1800.0)
                     estado = "trabalhando" if trabalhando_agora else "ocioso"
                     if eh_sub:
                         subs_vistos += 1
                         apelido = sub_info.get("agent_nickname") or f"Sub-{subs_vistos}"
                         papel_sub = sub_info.get("agent_role")
                         nome_exib = f"Sub-agente · {apelido}" + (f" ({papel_sub})" if papel_sub else "")
-                        missao_txt = atividade_txt or "Sub-agente nativo Codex"
+                        missao_txt = atividade_txt or ("Sub-agente em execução" if trabalhando_agora else "Sub-agente concluído")
                     else:
                         pais_vistos += 1
                         nome_exib = "Minerva (Orquestrador)"
@@ -2558,6 +2562,14 @@ def _descobrir_agentes_nativos_standalone(projeto_dir: Path, host_id: str, runti
                     resultados.append(reg)
                 except Exception:
                     continue
+
+            # Se há sub-agentes trabalhando agora no workspace, oculta sub-agentes antigos já concluídos (> 3 min)
+            tem_sub_ativo = any(r.get("estado") == "trabalhando" and r.get("nome", "").startswith("Sub-agente") for r in resultados)
+            if tem_sub_ativo:
+                resultados = [
+                    r for r in resultados
+                    if (not r.get("nome", "").startswith("Sub-agente")) or r.get("estado") == "trabalhando"
+                ]
 
     # 2. Claude Code (~/.claude/projects/<slug>/*.jsonl)
     if host_id in ("orca-claude", "claude-cli", "ide-standalone"):
